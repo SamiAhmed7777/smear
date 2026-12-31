@@ -1,0 +1,207 @@
+namespace smear
+
+// Static-first content management. No executable templates, arbitrary HTML,
+// remote uploads, authentication, or network access in the rendering engine.
+@derive(std.Json)
+pub struct Block {
+    pub kind: str
+    pub text: str
+}
+@derive(std.Json)
+pub struct Page {
+    pub slug: str
+    pub title: str
+    pub status: str
+    pub revision: u64
+    pub blocks: Vec<Block>
+}
+@derive(std.Json)
+pub struct Site {
+    pub schema: u64
+    pub title: str
+    pub description: str
+    pub pages: Vec<Page>
+}
+@derive(std.Json)
+pub struct Artifact {
+    pub path: str
+    pub content: str
+}
+@derive(Copy, Eq, Show)
+pub enum Error {
+    InvalidSite,
+    InvalidPage,
+    DuplicateSlug,
+    NotFound,
+    StaleRevision,
+    RevisionOverflow,
+    InvalidJson,
+}
+
+pub fn valid_slug(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0 || b.len() > 80 || s == "index" || s == "con" || s == "prn" || s == "aux" || s == "nul" { return false }
+    if b.len() == 4 && (s.starts_with("com") || s.starts_with("lpt")) && b[3] >= 49 && b[3] <= 57 { return false }
+    if b[0] == 45 || b[b.len()-1] == 45 { return false }
+    let prior_dash = false
+    for c in b {
+        if c == 45 {
+            if prior_dash { return false }
+            prior_dash = true
+        } else {
+            if !(c >= 97 && c <= 122 || c >= 48 && c <= 57) { return false }
+            prior_dash = false
+        }
+    }
+    true
+}
+priv fn safe_text(s: str, max: u64, empty: bool) -> bool {
+    if s.len() > max || (!empty && s.trim().is_empty()) { return false }
+    let b: [u8] = s
+    for c in b {
+        if (c < 32 && c != 9 && c != 10 && c != 13) || c == 127 { return false }
+    }
+    true
+}
+priv fn validate_page(p: Page) -> () fails { Error } {
+    if !valid_slug(p.slug) || !safe_text(p.title, 240, false) || p.revision == 0 || (p.status != "draft" && p.status != "published") || p.blocks.len() > 128 { fail .InvalidPage }
+    for b in p.blocks {
+        if b.kind == "heading" {
+            if !safe_text(b.text, 240, false) { fail .InvalidPage }
+        } else if b.kind == "paragraph" {
+            if !safe_text(b.text, 4096, false) { fail .InvalidPage }
+        } else {
+            fail .InvalidPage
+        }
+    }
+}
+pub fn validate(s: Site) -> () fails { Error } {
+    if s.schema != 1 || !safe_text(s.title, 240, false) || !safe_text(s.description, 512, true) || s.pages.len() > 100 { fail .InvalidSite }
+    let total = 0u64
+    for i in 0..s.pages.len() {
+        let p = s.pages[i]
+        validate_page(p)?
+        for j in 0..i {
+            if s.pages[j].slug == p.slug { fail .DuplicateSlug }
+        }
+        total += p.title.len() + p.slug.len()
+        for b in p.blocks { total += b.text.len() }
+        if total > 4 * 1024 * 1024 { fail .InvalidSite }
+    }
+}
+pub fn new_site(title: str, description: str) -> Site fails { Error } {
+    let s = Site { schema: 1, title: title.clone(), description: description.clone(), pages: Vec.with_capacity(8) }
+    validate(s)?
+    s
+}
+// Changes are built on a private copy and validated before replacing the site.
+// The revision prevents accidental overwrite by stale authoring clients.
+pub fn save_draft(mut s: Site, move p: Page, expected: u64) -> u64 fails { Error } {
+    let replacement = s.clone()
+    let found: Option<u64> = .None
+    for i in 0..replacement.pages.len() {
+        if replacement.pages[i].slug == p.slug { found = .Some(i); break }
+    }
+    let next = 1u64
+    match found {
+        .Some(i) => {
+            if replacement.pages[i].revision != expected { fail .StaleRevision }
+            if expected == std.u64.MAX { fail .RevisionOverflow }
+            next = expected + 1
+            p.revision = next
+            p.status = "draft"
+            replacement.pages[i] = move p
+        },
+        .None => {
+            if expected != 0 { fail .StaleRevision }
+            p.revision = 1
+            p.status = "draft"
+            replacement.pages.push(move p)
+        },
+    }
+    validate(replacement)?
+    s = move replacement
+    next
+}
+pub fn set_published(mut s: Site, slug: str, expected: u64, publish: bool) -> u64 fails { Error } {
+    validate(s)?
+    for i in 0..s.pages.len() {
+        if s.pages[i].slug == slug {
+            if s.pages[i].revision != expected { fail .StaleRevision }
+            if expected == std.u64.MAX { fail .RevisionOverflow }
+            s.pages[i].revision = expected + 1
+            s.pages[i].status = if publish { "published" } else { "draft" }
+            return expected + 1
+        }
+    }
+    fail .NotFound
+}
+
+priv fn start(s: Site, page_title: str, mut out: std.bytes.Bytes) {
+    out.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
+    html.escape_text_into(page_title, mut out)
+    out.push_str(" | ")
+    html.escape_text_into(s.title, mut out)
+    out.push_str("</title><meta name=\"description\" content=\"")
+    html.escape_attr_into(s.description, mut out)
+    out.push_str("\"><style>body{font:1.1rem/1.65 system-ui,sans-serif;color:#29232c;background:#faf8f5;margin:0}header,main,footer{max-width:46rem;margin:auto;padding:1rem 1.5rem}header{border-bottom:1px solid #d6cdcd}a{color:#8a193f;text-decoration:underline}a:focus-visible{outline:3px solid #8a193f;outline-offset:4px}h1,h2{line-height:1.25}p{white-space:pre-wrap;overflow-wrap:anywhere}.skip{position:absolute;left:-9999px}.skip:focus{position:static}footer{border-top:1px solid #d6cdcd}</style></head><body><a class=\"skip\" href=\"#main\">Skip to content</a><header><a href=\"index.html\">")
+    html.escape_text_into(s.title, mut out)
+    out.push_str("</a></header><main id=\"main\">")
+}
+priv fn finish(mut out: std.bytes.Bytes) {
+    out.push_str("</main><footer>Published with Smear</footer></body></html>\n")
+}
+priv fn page_html(s: Site, p: Page) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    start(s, p.title, mut out)
+    out.push_str("<article><h1>")
+    html.escape_text_into(p.title, mut out)
+    out.push_str("</h1>")
+    for b in p.blocks {
+        if b.kind == "heading" {
+            out.push_str("<h2>")
+            html.escape_text_into(b.text, mut out)
+            out.push_str("</h2>")
+        } else {
+            out.push_str("<p>")
+            html.escape_text_into(b.text, mut out)
+            out.push_str("</p>")
+        }
+    }
+    out.push_str("</article>")
+    finish(mut out)
+    out.into_str_lossy()
+}
+priv fn index_html(s: Site) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    start(s, "Home", mut out)
+    out.push_str("<h1>")
+    html.escape_text_into(s.title, mut out)
+    out.push_str("</h1><p>")
+    html.escape_text_into(s.description, mut out)
+    out.push_str("</p><ul>")
+    for p in s.pages {
+        if p.status == "published" {
+            out.push_str("<li><a href=\"")
+            // Validated slug is a restricted ASCII basename; no dynamic URL.
+            out.push_str(p.slug)
+            out.push_str(".html\">")
+            html.escape_text_into(p.title, mut out)
+            out.push_str("</a></li>")
+        }
+    }
+    out.push_str("</ul>")
+    finish(mut out)
+    out.into_str_lossy()
+}
+pub fn compile_site(s: Site) -> Vec<Artifact> fails { Error } {
+    validate(s)?
+    let out: Vec<Artifact> = Vec.with_capacity(s.pages.len() + 1)
+    out.push(Artifact { path: "index.html", content: index_html(s) })
+    for p in s.pages {
+        if p.status == "published" {
+            out.push(Artifact { path: "${p.slug}.html", content: page_html(s, p) })
+        }
+    }
+    out
+}

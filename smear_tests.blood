@@ -1,0 +1,67 @@
+namespace smear
+priv fn sample(slug: str, title: str, status: str) -> Page {
+    let b: Vec<Block> = Vec.with_capacity(2)
+    b.push(Block { kind: "heading", text: "Welcome" })
+    b.push(Block { kind: "paragraph", text: "<script>alert(1)</script> & text" })
+    Page { slug: slug.clone(), title: title.clone(), status: status.clone(), revision: 1, blocks: move b }
+}
+test "drafts never appear in static export" {
+    let s = new_site("My site", "A description")?
+    assert save_draft(mut s, move sample("hello", "Draft title", "published"), 0)? == 1
+    let pages = compile_site(s)?
+    assert pages.len() == 1
+    assert !pages[0].content.contains("Draft title")
+    assert set_published(mut s, "hello", 1, true)? == 2
+    let p = compile_site(s)?
+    assert p.len() == 2
+    assert p[1].path == "hello.html"
+    assert p[0].content.contains("hello.html")
+    assert p[1].content.contains("&lt;script&gt;")
+    assert !p[1].content.contains("<script>")
+}
+test "stale updates do not overwrite or change publication" {
+    let s = new_site("Site", "")?
+    save_draft(mut s, move sample("hello", "Old", "draft"), 0)?
+    set_published(mut s, "hello", 1, true)?
+    assert (try save_draft(mut s, move sample("hello", "New", "draft"), 1)).is_err()
+    assert s.pages[0].status == "published"
+    assert s.pages[0].title == "Old"
+    assert save_draft(mut s, move sample("hello", "New", "published"), 2)? == 3
+    assert s.pages[0].status == "draft"
+    assert compile_site(s)?.len() == 1
+}
+test "invalid slug and duplicate slug are rejected" {
+    for slug in ["../x", "a/b", "A", "index", "con", "com1", "-a", "a--b", "a.html", "a%2fb"] {
+        assert !valid_slug(slug)
+    }
+    assert valid_slug("a-123")
+    let s = new_site("Site", "")?
+    s.pages.push(sample("abc", "A", "published"))
+    s.pages.push(sample("abc", "B", "published"))
+    assert (try compile_site(s)).is_err()
+}
+test "metadata and title are escaped and accessible landmarks exist" {
+    let s = new_site("A <b>", "\" onclick=\"evil")?
+    s.pages.push(sample("about", "<img src=x onerror=evil>", "published"))
+    let p = compile_site(s)?
+    assert p[1].content.contains("&lt;img")
+    assert p[1].content.contains("&quot; onclick=&quot;evil")
+    assert p[1].content.contains("Skip to content")
+    assert p[1].content.contains("<main id=\"main\">")
+}
+test "JSON roundtrip and unknown blocks fail closed" {
+    let s = new_site("Site", "Desc")?
+    s.pages.push(sample("hello", "Hello", "published"))
+    let back = std.json.decode<Site>(std.json.encode(s))?
+    assert compile_site(back)?.len() == 2
+    s.pages[0].blocks[0].kind = "raw-html"
+    assert (try compile_site(s)).is_err()
+    assert (try execute("{")).is_err()
+}
+test "unpublishing suppresses the entire page" {
+    let s = new_site("Site", "")?
+    s.pages.push(sample("one", "One", "published"))
+    assert set_published(mut s, "one", 1, false)? == 2
+    assert compile_site(s)?.len() == 1
+    assert (try set_published(mut s, "two", 1, true)).is_err()
+}

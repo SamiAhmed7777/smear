@@ -1,0 +1,7 @@
+Package {
+    name: "smear"
+    version: "0.1.0"
+    entry: "smear.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "html", source: .Blood }]
+}

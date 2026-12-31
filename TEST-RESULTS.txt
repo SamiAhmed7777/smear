@@ -1,0 +1,7 @@
+Blood 0.0.27 (#b574eb11, store vintage #b6a0044a)
+Combined workspace blood check: ok
+Combined workspace blood lint: 0 findings
+Combined VM suite: 22 passed, 0 failed (7 tests in smear).
+Workspace dependency sources: pinned upstream HTML v0.0.27, tested sibling libraries.
+Native executable lane not available: missing Clang 16+.
+No real peer network, production deployment or storage durability claims.

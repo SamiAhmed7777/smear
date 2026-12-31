@@ -1,0 +1,57 @@
+namespace smear
+@derive(std.Json)
+pub struct Request {
+    pub action: str
+    pub site: Option<Site>
+    pub page: Option<Page>
+    pub slug: Option<str>
+    pub expected: Option<u64>
+    pub title: Option<str>
+    pub description: Option<str>
+}
+@derive(std.Json)
+pub struct Reply {
+    pub site: Option<Site>
+    pub artifacts: Vec<Artifact>
+    pub revision: Option<u64>
+}
+pub fn execute(json: str) -> Reply fails { Error } {
+    if json.len() > 8 * 1024 * 1024 { fail .InvalidJson }
+    let req = std.json.decode<Request>(json) ?? fail .InvalidJson
+    let empty: Vec<Artifact> = Vec.with_capacity(0)
+    if req.action == "new" {
+        let site = new_site(req.title ?? fail .InvalidSite, req.description ?? "")?
+        return Reply { site: .Some(move site), artifacts: move empty, revision: .None }
+    }
+    let s = req.site ?? fail .InvalidSite
+    validate(s)?
+    if req.action == "compile" {
+        return Reply { site: .None, artifacts: compile_site(s)?, revision: .None }
+    }
+    let expected = req.expected ?? fail .StaleRevision
+    let rev = if req.action == "save" {
+        save_draft(mut s, move (req.page ?? fail .InvalidPage), expected)?
+    } else if req.action == "publish" || req.action == "unpublish" {
+        set_published(mut s, req.slug ?? fail .InvalidPage, expected, req.action == "publish")?
+    } else { fail .InvalidJson }
+    Reply { site: .Some(move s), artifacts: move empty, revision: .Some(rev) }
+}
+pub fn main() -> () needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.io.TooLong, Error } {
+    let reader = std.io.StdinLineReader.new(std.io.Options.bounded(8 * 1024 * 1024))
+    let json = (reader.next_line()?) ?? fail Error.InvalidJson
+    if (reader.next_line()?).is_some() { fail Error.InvalidJson }
+    let reply = execute(json)?
+    let writer = std.io.StdoutWriter.new()
+    writer.write_str(std.json.encode(reply))?
+    writer.write_str("\n")?
+    writer.finish()?
+}
+test "actual command dispatcher creates and exports a site" {
+    let r = execute("{\"action\":\"new\",\"title\":\"Demo\"}")?
+    let s = r.site ?? fail Error.InvalidSite
+    let cmd = Request { action: "compile", site: .Some(move s), page: .None, slug: .None, expected: .None, title: .None, description: .None }
+    let out = execute(std.json.encode(cmd))?
+    assert out.site.is_none()
+    assert out.artifacts.len() == 1
+    assert out.artifacts[0].content.contains("Demo")
+}
