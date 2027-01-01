@@ -18,7 +18,7 @@ def publish(binary, source, destination, portal=False):
     result = subprocess.run([str(pathlib.Path(binary).resolve())], input=request+"\n",
                             text=True, encoding="utf-8", capture_output=True, check=True, timeout=120)
     files = json.loads(result.stdout)["artifacts"]
-    if not isinstance(files, list) or not 1 <= len(files) <= (104 if portal else 101):
+    if not isinstance(files, list) or not 1 <= len(files) <= (104 if portal else 102):
         raise ValueError("bad artifacts")
     names = set()
     required = {"index.html", "theme.css", "portal.js", "blog/index.html"} if portal else {"index.html"}
@@ -26,7 +26,7 @@ def publish(binary, source, destination, portal=False):
         path = artifact["path"]
         if not isinstance(path, str):
             raise ValueError("bad artifact path")
-        valid = (path in required or re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}/index\.html", path)) if portal else re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}\.html", path)
+        valid = (path in required or re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}/index\.html", path)) if portal else (re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}\.html", path) or path == "smear.js")
         if not valid or path in names or not isinstance(artifact["content"], str):
             raise ValueError("bad artifact")
         names.add(path)

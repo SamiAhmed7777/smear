@@ -71,13 +71,16 @@ priv fn portal_kind(kind: str) -> bool {
     kind == "church" || kind == "consultation" || kind == "contact" ||
     kind == "about" || kind == "mail" || kind == "important-pages"
 }
-priv fn video_id(id: str) -> bool {
-    if id.len() != 11 { return false }
-    let bytes: [u8] = id
-    for b in bytes {
-        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 95) { return false }
-    }
-    true
+// Article paragraphs may embed a video by writing "video: <id or url>" (or "youtube: ...").
+priv fn is_video_block(para: str) -> bool {
+    let t = para.trim()
+    t.starts_with("video:") || t.starts_with("youtube:")
+}
+priv fn video_ref(para: str) -> str {
+    let t = para.trim()
+    if t.starts_with("video:") { return video_id(t[6..t.len()]) }
+    if t.starts_with("youtube:") { return video_id(t[8..t.len()]) }
+    ""
 }
 priv fn icon_class(icon: str) -> str {
     match icon {
@@ -115,7 +118,7 @@ pub fn validate_portal(p: Portal) -> () fails { Error } {
                 (!c.copy_text.is_empty() && !c.href.is_empty()) { fail .InvalidPage }
             size += c.title.len() + c.detail.len() + c.href.len() + c.image.len() + c.copy_text.len()
         }
-        for v in group.videos { if group.kind != "writings" || !video_id(v) { fail .InvalidPage } }
+        for v in group.videos { if group.kind != "writings" || video_id(v).is_empty() { fail .InvalidPage } }
     }
     for i in 0..p.articles.len() {
         let article = p.articles[i]
@@ -123,7 +126,11 @@ pub fn validate_portal(p: Portal) -> () fails { Error } {
             !portal_text(article.title, 240, false) || !portal_text(article.date, 120, true) ||
             article.paragraphs.len() > 128 { fail .InvalidPage }
         for j in 0..i { if p.articles[j].slug == article.slug { fail .DuplicateSlug } }
-        for para in article.paragraphs { if !portal_text(para, 8192, false) { fail .InvalidPage }; size += para.len() }
+        for para in article.paragraphs {
+            if !portal_text(para, 8192, false) { fail .InvalidPage }
+            if is_video_block(para) && video_ref(para).is_empty() { fail .InvalidPage }
+            size += para.len()
+        }
     }
     if size > 4 * 1024 * 1024 { fail .InvalidSite }
 }
@@ -143,6 +150,15 @@ priv fn paragraph(text: str, mut out: std.bytes.Bytes) {
     out.push_str("<p>")
     txt(text, mut out)
     out.push_str("</p>")
+}
+// Click-to-play facade: a thumbnail button; portal.js swaps in the youtube-nocookie
+// iframe on click, so the page loads no YouTube frame until the visitor asks for it.
+priv fn video_facade(id: str, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"video-wrapper video-facade\"><button type=\"button\" class=\"video-play\" data-video=\"")
+    attr(id, mut out)
+    out.push_str("\" data-title=\"YouTube video\" aria-label=\"Play YouTube video\"><img src=\"https://i.ytimg.com/vi/")
+    attr(id, mut out)
+    out.push_str("/hqdefault.jpg\" alt=\"YouTube video thumbnail\" loading=\"lazy\"><span class=\"video-play-icon\" aria-hidden=\"true\"></span></button></div>")
 }
 priv fn document_start(p: Portal, title: str, article: bool, mut out: std.bytes.Bytes) {
     out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex,nofollow\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' https:; style-src 'self' https://sami-ahmed.net https://cdnjs.cloudflare.com; font-src 'self' https://sami-ahmed.net https://cdnjs.cloudflare.com; frame-src https://www.youtube-nocookie.com; script-src 'self'; base-uri 'none'; form-action 'none'\"><title>")
@@ -195,9 +211,7 @@ priv fn render_group(g: PortalSection, mut out: std.bytes.Bytes) {
         for c in g.cards { card(c, "post-card", "post-image", mut out) }
         out.push_str("<a class=\"btn\" href=\"/blog/\">Load More</a></div><div class=\"col\"><h2 class=\"section-title light\">See My Appearances</h2>")
         for v in g.videos {
-            out.push_str("<div class=\"video-wrapper\"><iframe loading=\"lazy\" title=\"YouTube appearance\" src=\"https://www.youtube-nocookie.com/embed/")
-            attr(v, mut out)
-            out.push_str("\" allow=\"encrypted-media; picture-in-picture; fullscreen\" allowfullscreen></iframe></div>")
+            video_facade(video_id(v), mut out)
         }
         out.push_str("</div></div>")
     } else {
@@ -253,7 +267,9 @@ priv fn article_html(p: Portal, a: PortalArticle) -> str {
     out.push_str("</h1><p class=\"post-meta\">")
     txt(a.date, mut out)
     out.push_str("</p></header><div class=\"post-content\">")
-    for t in a.paragraphs { paragraph(t, mut out) }
+    for t in a.paragraphs {
+        if is_video_block(t) { video_facade(video_ref(t), mut out) } else { paragraph(t, mut out) }
+    }
     out.push_str("</div><footer class=\"post-footer\"><a class=\"back-link\" href=\"/\">← Back to home</a></footer></article></main></body></html>")
     out.into_str_lossy()
 }

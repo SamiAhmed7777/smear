@@ -22,12 +22,23 @@ page, expected), publish/unpublish (site, slug, expected), compile (site).
 Save always makes a draft; revision 0 creates a page, and edits require its
 current revision. This is local authoring, not authentication or a network API.
 
-Content is plain-text paragraph and heading blocks. Rendering escapes title,
+Content is plain-text paragraph and heading blocks, plus `video` blocks. Rendering escapes title,
 description and content, restricts slugs, excludes draft pages and includes
 semantic landmarks and visible keyboard focus. The theme is built-in; no
 arbitrary markup, media uploads or plug-ins yet. Rebuild into a new directory so
 unpublished content cannot survive as stale output. Deploy only public artifacts,
 never authoring JSON containing drafts.
+
+### Video blocks
+A page block `{"kind": "video", "text": "<id or YouTube URL>"}` embeds a video.
+The text accepts a bare 11-character id or the same links as the portal
+(`youtu.be/ID`, `youtube.com/watch?v=ID`, `/shorts/`, `/embed/`, `/live/`, `/v/`,
+with `www.`/`m.`/`music.`/`youtube-nocookie.com` hosts); anything else fails
+validation. Each block renders a click-to-play facade: a `i.ytimg.com` poster
+with a play button, no iframe in the HTML. When a site has at least one video
+block, the build also emits a small `smear.js` and every page loads it with
+`defer`; it swaps the button for the `youtube-nocookie.com` iframe on click, so
+no YouTube frame is requested until the visitor asks for it.
 
 Next: native executable acceptance, persistent revision store (using Blood
 bsqlite), authoring UI, safe media pipeline, theme API and export/import.
@@ -55,9 +66,21 @@ The homepage and one full article are local; other recent entries link to
 their original pages pending content export. The Beep feed and message
 delivery are deliberately disconnected; no form pretends to send messages.
 The original broken church path links to the church's public domain instead.
+### YouTube videos
+Videos are referenced, never bundled. In the homepage "writings" section list ids
+or links: `"videos": ["dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ"]`. In an article
+body add a paragraph `video: https://youtu.be/dQw4w9WgXcQ` (or `youtube: ...`).
+Accepted links: `youtu.be/ID`, `youtube.com`, `www.`/`m.`/`music.` variants and
+`youtube-nocookie.com` with `/watch?v=`, `/shorts/`, `/embed/`, `/live/` or `/v/`;
+any other host, id or shape fails the build. Each video renders as a click-to-play
+facade (poster from `i.ytimg.com` plus a play button); `portal.js` swaps in the
+`youtube-nocookie.com` iframe with autoplay on click, so no YouTube frame loads
+until the visitor asks for it. The preview CSP already allows both hosts.
+
 Preview documents are marked noindex/nofollow. Existing payment links are
 outbound links only; no payments, credentials or paid resources are created.
-The tiny fixed JS file provides client-side contact identifier copying.
+The tiny fixed JS file provides client-side contact identifier copying and
+click-to-play video facades.
 Before a domain launch: import remaining public content and approved media,
 validate desktop/mobile/accessibility against the original, connect native
 feed and message delivery, configure HTTPS on authorized existing hosting,
