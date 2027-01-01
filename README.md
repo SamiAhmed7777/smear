@@ -33,3 +33,34 @@ Next: native executable acceptance, persistent revision store (using Blood
 bsqlite), authoring UI, safe media pipeline, theme API and export/import.
 Existing Bloodpress is an independent WordPress compatibility project;
 Smear is not a fork or duplicate of that project.
+
+## Personal website reference migration (preview)
+The owner-selected migration target is `blood.sami-ahmed.net`, separate from
+the current WordPress site at `sami-ahmed.net`. The homepage, theme, article
+and archive are compiled by native Blood, not PHP or a WordPress runtime.
+The portal accepts structured sections, cards, articles and constrained media
+URLs; it does not execute source theme templates or plugin code.
+
+```sh
+blood build -o smear
+python3 tools/publish.py ./smear examples/sami-ahmed-portal.json preview --portal
+python3 tools/check_portal.py preview
+python3 -m http.server 8000 --bind 127.0.0.1 --directory preview
+```
+
+This is a **reference preview**, not deployment or complete migration. The
+layout and public content are based on the existing personal site, with
+original public media and font references still pointing at its static assets.
+The homepage and one full article are local; other recent entries link to
+their original pages pending content export. The Beep feed and message
+delivery are deliberately disconnected; no form pretends to send messages.
+The original broken church path links to the church's public domain instead.
+Preview documents are marked noindex/nofollow. Existing payment links are
+outbound links only; no payments, credentials or paid resources are created.
+The tiny fixed JS file provides client-side contact identifier copying.
+Before a domain launch: import remaining public content and approved media,
+validate desktop/mobile/accessibility against the original, connect native
+feed and message delivery, configure HTTPS on authorized existing hosting,
+and remove preview indexing restrictions only after owner acceptance.
+
+The personal-site example and referenced photos, logos, fonts and prose remain their respective owners' content; the software license does not grant rights to that material.
