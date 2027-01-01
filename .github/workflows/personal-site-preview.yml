@@ -1,0 +1,55 @@
+name: Smear native personal-site preview
+on:
+  push:
+    branches: [feat/personal-site-portal]
+    paths:
+      - '**.blood'
+      - 'examples/**'
+      - 'tools/**'
+      - '.github/workflows/personal-site-preview.yml'
+permissions:
+  contents: read
+jobs:
+  native-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify pinned official Blood release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/blood-release"
+          cd "$RUNNER_TEMP/blood-release"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --max-time 180 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz
+          echo 'cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  blood.tar.gz' | sha256sum -c -
+          python3 -c 'import tarfile; tarfile.open("blood.tar.gz").extractall("release", filter="data")'
+          executable="$(find "$PWD/release" -type f -name blood -print -quit)"
+          test -n "$executable"
+          test -x "$executable"
+          test -f "$(dirname "$executable")/std-store/sysroot.k2"
+          echo "$(dirname "$executable")" >> "$GITHUB_PATH"
+          echo "BLOOD_TOOLCHAIN=local" >> "$GITHUB_ENV"
+          echo "BLOOD_STD_STORE=$(dirname "$executable")/std-store" >> "$GITHUB_ENV"
+      - name: Check and test Smear
+        run: |
+          blood --version
+          blood pkg lock
+          blood check
+          blood lint
+          blood test --engine vm
+      - name: Build and validate both native output modes
+        run: |
+          blood build -o "$RUNNER_TEMP/smear"
+          python3 tools/publish.py "$RUNNER_TEMP/smear" examples/site.json "$RUNNER_TEMP/basic"
+          test -f "$RUNNER_TEMP/basic/index.html"
+          test ! -e "$RUNNER_TEMP/basic/private-draft.html"
+          python3 tools/publish.py "$RUNNER_TEMP/smear" examples/sami-ahmed-portal.json "$RUNNER_TEMP/preview" --portal
+          python3 tools/check_portal.py "$RUNNER_TEMP/preview"
+      - name: Store preview for native review
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smear-personal-site-preview
+          path: ${{ runner.temp }}/preview
+          retention-days: 7
+          if-no-files-found: error
