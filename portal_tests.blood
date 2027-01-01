@@ -20,7 +20,7 @@ test "portal exports theme, scripts, home, archive and article from Blood" {
 test "portal refuses unsafe card URLs and media" {
     let p = demo_portal()?
     for url in ["javascript:alert(1)", "https://", "//example.org", "https:///example.org", "/../secret", "data:text/html,unsafe"] {
-        p.sections[0].cards[0].href = url
+        p.sections[0].cards[0].href = url.clone()
         assert (try compile_portal(p)).is_err()
     }
     p.sections[0].cards[0].href = "https://example.org/"
