@@ -65,3 +65,27 @@ test "unpublishing suppresses the entire page" {
     assert compile_site(s)?.len() == 1
     assert (try set_published(mut s, "two", 1, true)).is_err()
 }
+test "video blocks accept YouTube ids and links and reject others" {
+    let s = new_site("Site", "Desc")?
+    let blocks: Vec<Block> = Vec.with_capacity(3)
+    blocks.push(Block { kind: "paragraph", text: "Before" })
+    blocks.push(Block { kind: "video", text: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s" })
+    blocks.push(Block { kind: "video", text: "nf5zOiLKjVI" })
+    s.pages.push(Page { slug: "watch", title: "Watch", status: "published", revision: 1, blocks: move blocks })
+    let p = compile_site(s)?
+    assert p[1].content.contains("data-video=\"dQw4w9WgXcQ\"")
+    assert p[1].content.contains("data-video=\"nf5zOiLKjVI\"")
+    assert p[1].content.contains("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+    assert !p[1].content.contains("<iframe")
+    assert p[1].content.contains("<script src=\"smear.js\" defer></script>")
+    assert p[2].path == "smear.js" && p[2].content.contains("button[data-video]")
+    assert p[2].content.contains("youtube-nocookie.com/embed/")
+    assert p[0].content.contains("<script src=\"smear.js\" defer></script>")
+    for bad in ["https://example.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/short", "not a video", "", "https://youtu.be/dQw4w9WgXcQ/extra", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&&t=1", "https://youtu.be/dQw4w9WgXcQ&t=1", "https://www.youtube.com/watch?v=dQw4w9WgXcQ/extra", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&&x=2", "https://youtu.be/dQw4w9WgXcQ?x=1&&y"] {
+        let b: Vec<Block> = Vec.with_capacity(1)
+        b.push(Block { kind: "video", text: bad.clone() })
+        let t = new_site("Site", "Desc")?
+        t.pages.push(Page { slug: "bad", title: "Bad", status: "published", revision: 1, blocks: move b })
+        assert (try compile_site(t)).is_err()
+    }
+}

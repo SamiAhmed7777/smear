@@ -63,6 +63,59 @@ priv fn safe_text(s: str, max: u64, empty: bool) -> bool {
     }
     true
 }
+priv fn video_chars(s: str) -> bool {
+    if s.len() != 11 { return false }
+    let bytes: [u8] = s
+    for b in bytes {
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 95) { return false }
+    }
+    true
+}
+// Takes the 11-character id at the start of s; the next byte must end the string or be
+// a URL delimiter (?, &, #, /) so "watch?v=ID&t=1s" works and "IDxxx" is rejected.
+priv fn video_slice(s: str, allow_amp: bool) -> str {
+    let bytes: [u8] = s
+    if bytes.len() < 11 { return "" }
+    if bytes.len() > 11 {
+        let d = bytes[11]
+        let tail_ok = if d == 63 || d == 35 { true }
+            else if d == 47 { bytes.len() == 12 }
+            else if d == 38 && allow_amp { bytes.len() > 12 && (bytes[12] >= 65 && bytes[12] <= 90 || bytes[12] >= 97 && bytes[12] <= 122 || bytes[12] >= 48 && bytes[12] <= 57) }
+            else { false }
+        if !tail_ok { return "" }
+    }
+    for i in 11..bytes.len() {
+        if bytes[i] == 38 && i + 1 < bytes.len() && bytes[i + 1] == 38 { return "" }
+    }
+    let out = std.bytes.Bytes.with_capacity(11)
+    let ok = true
+    for i in 0..11 {
+        let c = bytes[i]
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) { ok = false }
+        out.push_byte(c)
+    }
+    if !ok { return "" }
+    out.into_str_lossy()
+}
+
+pub fn video_id(raw: str) -> str {
+    let s = raw.trim()
+    if video_chars(s) { return s.clone() }
+    let n = s.len()
+    let at = if s.starts_with("https://") { 8 } else if s.starts_with("http://") { 7 } else { 0 }
+    let u = s[at..n]
+    let at2 = if u.starts_with("www.") { 4 } else if u.starts_with("m.") { 2 } else if u.starts_with("music.") { 6 } else { 0 }
+    let v = u[at2..u.len()]
+    if v.starts_with("youtu.be/") { return video_slice(v[9..v.len()], false) }
+    let at3 = if v.starts_with("youtube.com/") { 12 } else if v.starts_with("youtube-nocookie.com/") { 21 } else { return "" }
+    let w = v[at3..v.len()]
+    if w.starts_with("watch?v=") { return video_slice(w[8..w.len()], true) }
+    if w.starts_with("shorts/") { return video_slice(w[7..w.len()], false) }
+    if w.starts_with("embed/") { return video_slice(w[6..w.len()], false) }
+    if w.starts_with("live/") { return video_slice(w[5..w.len()], false) }
+    if w.starts_with("v/") { return video_slice(w[2..w.len()], false) }
+    ""
+}
 priv fn validate_page(p: Page) -> () fails { Error } {
     if !valid_slug(p.slug) || !safe_text(p.title, 240, false) || p.revision == 0 || (p.status != "draft" && p.status != "published") || p.blocks.len() > 128 { fail .InvalidPage }
     for b in p.blocks {
@@ -70,6 +123,8 @@ priv fn validate_page(p: Page) -> () fails { Error } {
             if !safe_text(b.text, 240, false) { fail .InvalidPage }
         } else if b.kind == "paragraph" {
             if !safe_text(b.text, 4096, false) { fail .InvalidPage }
+        } else if b.kind == "video" {
+            if !safe_text(b.text, 4096, false) || video_id(b.text).is_empty() { fail .InvalidPage }
         } else {
             fail .InvalidPage
         }
@@ -144,14 +199,26 @@ priv fn start(s: Site, page_title: str, mut out: std.bytes.Bytes) {
     html.escape_text_into(s.title, mut out)
     out.push_str("</title><meta name=\"description\" content=\"")
     html.escape_attr_into(s.description, mut out)
-    out.push_str("\"><style>body{font:1.1rem/1.65 system-ui,sans-serif;color:#29232c;background:#faf8f5;margin:0}header,main,footer{max-width:46rem;margin:auto;padding:1rem 1.5rem}header{border-bottom:1px solid #d6cdcd}a{color:#8a193f;text-decoration:underline}a:focus-visible{outline:3px solid #8a193f;outline-offset:4px}h1,h2{line-height:1.25}p{white-space:pre-wrap;overflow-wrap:anywhere}.skip{position:absolute;left:-9999px}.skip:focus{position:static}footer{border-top:1px solid #d6cdcd}</style></head><body><a class=\"skip\" href=\"#main\">Skip to content</a><header><a href=\"index.html\">")
+    out.push_str("\"><style>body{font:1.1rem/1.65 system-ui,sans-serif;color:#29232c;background:#faf8f5;margin:0}header,main,footer{max-width:46rem;margin:auto;padding:1rem 1.5rem}header{border-bottom:1px solid #d6cdcd}a{color:#8a193f;text-decoration:underline}a:focus-visible{outline:3px solid #8a193f;outline-offset:4px}h1,h2{line-height:1.25}p{white-space:pre-wrap;overflow-wrap:anywhere}.video-facade{position:relative;aspect-ratio:16/9;margin:1.25rem 0;background:#000}.video-facade iframe{position:absolute;inset:0;width:100%;height:100%;border:0}.video-facade .video-play{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:#000;cursor:pointer;display:block}.video-facade .video-play img{width:100%;height:100%;object-fit:cover;opacity:.85}.video-play-icon{position:absolute;top:50%;left:50%;width:68px;height:48px;margin:-24px 0 0 -34px;border-radius:12px;background:rgba(0,0,0,.65)}.video-play-icon::after{content:\"\";position:absolute;top:12px;left:26px;border-style:solid;border-width:12px 0 12px 20px;border-color:transparent transparent transparent #fff}.skip{position:absolute;left:-9999px}.skip:focus{position:static}footer{border-top:1px solid #d6cdcd}</style></head><body><a class=\"skip\" href=\"#main\">Skip to content</a><header><a href=\"index.html\">")
     html.escape_text_into(s.title, mut out)
     out.push_str("</a></header><main id=\"main\">")
 }
-priv fn finish(mut out: std.bytes.Bytes) {
-    out.push_str("</main><footer>Published with Smear</footer></body></html>\n")
+priv fn finish(with_js: bool, mut out: std.bytes.Bytes) {
+    out.push_str("</main>")
+    if with_js { out.push_str("<script src=\"smear.js\" defer></script>") }
+    out.push_str("<footer>Published with Smear</footer></body></html>\n")
 }
-priv fn page_html(s: Site, p: Page) -> str {
+// Click-to-play facade: poster + button only, no iframe in the HTML. smear.js swaps the
+// button for the youtube-nocookie iframe when the visitor clicks.
+priv fn video_block(id: str, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"video-wrapper video-facade\"><button type=\"button\" class=\"video-play\" data-video=\"")
+    html.escape_attr_into(id, mut out)
+    out.push_str("\" data-title=\"YouTube video\" aria-label=\"Play YouTube video\"><img src=\"https://i.ytimg.com/vi/")
+    html.escape_attr_into(id, mut out)
+    out.push_str("/hqdefault.jpg\" alt=\"YouTube video thumbnail\" loading=\"lazy\"><span class=\"video-play-icon\" aria-hidden=\"true\"></span></button></div>")
+}
+pub fn video_js() -> str { "\"use strict\";\ndocument.addEventListener(\"click\", (event) => {\n  const button = event.target.closest(\"button[data-video]\");\n  if (!button) return;\n  const id = button.dataset.video;\n  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;\n  const frame = document.createElement(\"iframe\");\n  frame.src = \"https://www.youtube-nocookie.com/embed/\" + id + \"?autoplay=1\";\n  frame.title = button.dataset.title || \"YouTube video\";\n  frame.allow = \"encrypted-media; picture-in-picture; fullscreen\";\n  frame.allowFullscreen = true;\n  frame.setAttribute(\"loading\", \"lazy\");\n  button.replaceWith(frame);\n});\n" }
+priv fn page_html(s: Site, p: Page, with_js: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(4096)
     start(s, p.title, mut out)
     out.push_str("<article><h1>")
@@ -162,6 +229,8 @@ priv fn page_html(s: Site, p: Page) -> str {
             out.push_str("<h2>")
             html.escape_text_into(b.text, mut out)
             out.push_str("</h2>")
+        } else if b.kind == "video" {
+            video_block(video_id(b.text), mut out)
         } else {
             out.push_str("<p>")
             html.escape_text_into(b.text, mut out)
@@ -169,10 +238,10 @@ priv fn page_html(s: Site, p: Page) -> str {
         }
     }
     out.push_str("</article>")
-    finish(mut out)
+    finish(with_js, mut out)
     out.into_str_lossy()
 }
-priv fn index_html(s: Site) -> str {
+priv fn index_html(s: Site, with_js: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(4096)
     start(s, "Home", mut out)
     out.push_str("<h1>")
@@ -191,17 +260,24 @@ priv fn index_html(s: Site) -> str {
         }
     }
     out.push_str("</ul>")
-    finish(mut out)
+    finish(with_js, mut out)
     out.into_str_lossy()
 }
 pub fn compile_site(s: Site) -> Vec<Artifact> fails { Error } {
     validate(s)?
-    let out: Vec<Artifact> = Vec.with_capacity(s.pages.len() + 1)
-    out.push(Artifact { path: "index.html", content: index_html(s) })
+    let has_video = false
     for p in s.pages {
         if p.status == "published" {
-            out.push(Artifact { path: "${p.slug}.html", content: page_html(s, p) })
+            for b in p.blocks { if b.kind == "video" { has_video = true } }
         }
     }
+    let out: Vec<Artifact> = Vec.with_capacity(s.pages.len() + 2)
+    out.push(Artifact { path: "index.html", content: index_html(s, has_video) })
+    for p in s.pages {
+        if p.status == "published" {
+            out.push(Artifact { path: "${p.slug}.html", content: page_html(s, p, has_video) })
+        }
+    }
+    if has_video { out.push(Artifact { path: "smear.js", content: video_js() }) }
     out
 }

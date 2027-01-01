@@ -1,0 +1,311 @@
+namespace smear
+
+// A declarative, reusable landing-page compiler. No raw editor HTML,
+// executable templates, WordPress/PHP, network calls, or form dispatch.
+@derive(std.Json)
+pub struct PortalCard {
+    pub title: str
+    pub detail: str
+    pub href: str
+    pub image: str
+    pub icon: str
+    pub copy_text: str
+}
+@derive(std.Json)
+pub struct PortalSection {
+    pub kind: str
+    pub title: str
+    pub text: Vec<str>
+    pub cards: Vec<PortalCard>
+    pub videos: Vec<str>
+}
+@derive(std.Json)
+pub struct PortalArticle {
+    pub slug: str
+    pub title: str
+    pub date: str
+    pub paragraphs: Vec<str>
+}
+@derive(std.Json)
+pub struct Portal {
+    pub schema: u64
+    pub title: str
+    pub description: str
+    pub memorial_message: str
+    pub memorial_name: str
+    pub memorial_dates: str
+    pub memorial_image: str
+    pub hero_image: str
+    pub hero_alt: str
+    pub copyright_image: str
+    pub sections: Vec<PortalSection>
+    pub articles: Vec<PortalArticle>
+}
+
+priv fn portal_text(s: str, max: u64, empty: bool) -> bool {
+    if s.len() > max || (!empty && s.trim().is_empty()) { return false }
+    let bytes: [u8] = s
+    for b in bytes { if (b < 32 && b != 9 && b != 10 && b != 13) || b == 127 { return false } }
+    true
+}
+priv fn portal_url(s: str, media: bool) -> bool {
+    if s.is_empty() { return true }
+    if s.len() > 2048 { return false }
+    let bytes: [u8] = s
+    for b in bytes {
+        if b <= 32 || b == 127 || b == 34 || b == 39 || b == 60 || b == 62 || b == 92 { return false }
+    }
+    if s.starts_with("https://") && s.len() > 8 && !s.starts_with("https:///") &&
+        !s.starts_with("https://?") && !s.starts_with("https://#") && !s.contains("@") {
+        return true
+    }
+    if media {
+        if !s.starts_with("/assets/") || s.contains("..") || s.contains("%") || s.contains("?") || s.contains("#") { return false }
+        return s.ends_with(".png") || s.ends_with(".jpg") || s.ends_with(".jpeg") || s.ends_with(".webp") || s.ends_with(".gif")
+    }
+    if s.starts_with("mailto:") && s.contains("@") && !s.contains("?") && !s.contains("#") && !s.contains("%") { return true }
+    s.starts_with("/") && !s.starts_with("//") && !s.contains("..") && !s.contains("%") && !s.contains("?") && !s.contains("#")
+}
+priv fn portal_kind(kind: str) -> bool {
+    kind == "social" || kind == "writings" || kind == "support" || kind == "crypto" ||
+    kind == "church" || kind == "consultation" || kind == "contact" ||
+    kind == "about" || kind == "mail" || kind == "important-pages"
+}
+// Article paragraphs may embed a video by writing "video: <id or url>" (or "youtube: ...").
+priv fn is_video_block(para: str) -> bool {
+    let t = para.trim()
+    t.starts_with("video:") || t.starts_with("youtube:")
+}
+priv fn video_ref(para: str) -> str {
+    let t = para.trim()
+    if t.starts_with("video:") { return video_id(t[6..t.len()]) }
+    if t.starts_with("youtube:") { return video_id(t[8..t.len()]) }
+    ""
+}
+priv fn icon_class(icon: str) -> str {
+    match icon {
+        "telegram" => "fa-telegram",
+        "facebook" => "fa-facebook",
+        "whatsapp" => "fa-whatsapp",
+        "youtube" => "fa-youtube",
+        "x" => "fa-x-twitter",
+        "reddit" => "fa-reddit-alien",
+        "discord" => "fa-discord",
+        "linkedin" => "fa-linkedin",
+        "vk" => "fa-vk",
+        "keybase" => "fa-keybase",
+        _ => "",
+    }
+}
+pub fn validate_portal(p: Portal) -> () fails { Error } {
+    if p.schema != 1 || !portal_text(p.title, 240, false) || !portal_text(p.description, 512, true) ||
+        !portal_text(p.memorial_message, 240, true) || !portal_text(p.memorial_name, 120, true) ||
+        !portal_text(p.memorial_dates, 120, true) || !portal_text(p.hero_alt, 240, false) ||
+        !portal_url(p.hero_image, true) || p.hero_image.is_empty() ||
+        !portal_url(p.memorial_image, true) || !portal_url(p.copyright_image, true) ||
+        p.sections.len() > 32 || p.articles.len() > 100 { fail .InvalidSite }
+    let size = 0u64
+    for i in 0..p.sections.len() {
+        let group = p.sections[i]
+        if !portal_kind(group.kind) || !portal_text(group.title, 240, true) || group.cards.len() > 64 ||
+            group.text.len() > 128 || group.videos.len() > 12 { fail .InvalidPage }
+        for j in 0..i { if p.sections[j].kind == group.kind { fail .DuplicateSlug } }
+        for t in group.text { if !portal_text(t, 8192, false) { fail .InvalidPage }; size += t.len() }
+        for c in group.cards {
+            if !portal_text(c.title, 240, false) || !portal_text(c.detail, 512, true) ||
+                !portal_text(c.copy_text, 256, true) || !portal_url(c.href, false) || !portal_url(c.image, true) ||
+                (!c.icon.is_empty() && icon_class(c.icon).is_empty()) ||
+                (!c.copy_text.is_empty() && !c.href.is_empty()) { fail .InvalidPage }
+            size += c.title.len() + c.detail.len() + c.href.len() + c.image.len() + c.copy_text.len()
+        }
+        for v in group.videos { if group.kind != "writings" || video_id(v).is_empty() { fail .InvalidPage } }
+    }
+    for i in 0..p.articles.len() {
+        let article = p.articles[i]
+        if !valid_slug(article.slug) || article.slug == "blog" || article.slug == "assets" ||
+            !portal_text(article.title, 240, false) || !portal_text(article.date, 120, true) ||
+            article.paragraphs.len() > 128 { fail .InvalidPage }
+        for j in 0..i { if p.articles[j].slug == article.slug { fail .DuplicateSlug } }
+        for para in article.paragraphs {
+            if !portal_text(para, 8192, false) { fail .InvalidPage }
+            if is_video_block(para) && video_ref(para).is_empty() { fail .InvalidPage }
+            size += para.len()
+        }
+    }
+    if size > 4 * 1024 * 1024 { fail .InvalidSite }
+}
+priv fn txt(s: str, mut out: std.bytes.Bytes) { html.escape_text_into(s, mut out) }
+priv fn attr(s: str, mut out: std.bytes.Bytes) { html.escape_attr_into(s, mut out) }
+priv fn picture(src: str, alt: str, cls: str, mut out: std.bytes.Bytes) {
+    if src.is_empty() { return }
+    out.push_str("<img src=\"")
+    attr(src, mut out)
+    out.push_str("\" alt=\"")
+    attr(alt, mut out)
+    out.push_str("\" class=\"")
+    attr(cls, mut out)
+    out.push_str("\">")
+}
+priv fn paragraph(text: str, mut out: std.bytes.Bytes) {
+    out.push_str("<p>")
+    txt(text, mut out)
+    out.push_str("</p>")
+}
+// Click-to-play facade: a thumbnail button; portal.js swaps in the youtube-nocookie
+// iframe on click, so the page loads no YouTube frame until the visitor asks for it.
+priv fn video_facade(id: str, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"video-wrapper video-facade\"><button type=\"button\" class=\"video-play\" data-video=\"")
+    attr(id, mut out)
+    out.push_str("\" data-title=\"YouTube video\" aria-label=\"Play YouTube video\"><img src=\"https://i.ytimg.com/vi/")
+    attr(id, mut out)
+    out.push_str("/hqdefault.jpg\" alt=\"YouTube video thumbnail\" loading=\"lazy\"><span class=\"video-play-icon\" aria-hidden=\"true\"></span></button></div>")
+}
+priv fn document_start(p: Portal, title: str, article: bool, mut out: std.bytes.Bytes) {
+    out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex,nofollow\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' https:; style-src 'self' https://sami-ahmed.net https://cdnjs.cloudflare.com; font-src 'self' https://sami-ahmed.net https://cdnjs.cloudflare.com; frame-src https://www.youtube-nocookie.com; script-src 'self'; base-uri 'none'; form-action 'none'\"><title>")
+    txt(title, mut out)
+    out.push_str("</title><meta name=\"description\" content=\"")
+    attr(p.description, mut out)
+    out.push_str("\"><link rel=\"stylesheet\" href=\"/theme.css\"><link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css\"><script src=\"/portal.js\" defer></script></head>")
+    if article { out.push_str("<body class=\"single single-post\">") } else { out.push_str("<body>") }
+    out.push_str("<a class=\"skip\" href=\"#main\">Skip to content</a><main id=\"main\">")
+}
+priv fn card(c: PortalCard, cls: str, image_cls: str, mut out: std.bytes.Bytes) {
+    let linked = !c.href.is_empty()
+    if linked { out.push_str("<a href=\""); attr(c.href, mut out); out.push_str("\" rel=\"noopener noreferrer\" class=\"") }
+    else { out.push_str("<div class=\"") }
+    attr(cls, mut out)
+    out.push_str("\">")
+    picture(c.image, c.title, image_cls, mut out)
+    let icon = icon_class(c.icon)
+    if !icon.is_empty() {
+        out.push_str("<i aria-hidden=\"true\" class=\"fa-brands social-logo ")
+        attr(icon, mut out)
+        out.push_str("\"></i>")
+    }
+    out.push_str("<span class=\"card-title\">")
+    txt(c.title, mut out)
+    out.push_str("</span>")
+    if !c.detail.is_empty() {
+        out.push_str("<span class=\"card-detail\">")
+        txt(c.detail, mut out)
+        out.push_str("</span>")
+    }
+    if !c.copy_text.is_empty() {
+        out.push_str("<button type=\"button\" class=\"session-copy-btn\" data-copy=\"")
+        attr(c.copy_text, mut out)
+        out.push_str("\">Copy</button>")
+    }
+    if linked { out.push_str("</a>") } else { out.push_str("</div>") }
+}
+priv fn render_group(g: PortalSection, mut out: std.bytes.Bytes) {
+    out.push_str("<section id=\"")
+    let id = if g.kind == "social" { "socials" } else { g.kind }
+    attr(id, mut out)
+    out.push_str("\" class=\"")
+    attr(g.kind, mut out)
+    out.push_str("-section\"><div class=\"container\">")
+    if g.kind == "writings" {
+        out.push_str("<div class=\"two-col\"><div class=\"col\"><h2 class=\"section-title light\">")
+        txt(g.title, mut out)
+        out.push_str("</h2>")
+        for c in g.cards { card(c, "post-card", "post-image", mut out) }
+        out.push_str("<a class=\"btn\" href=\"/blog/\">Load More</a></div><div class=\"col\"><h2 class=\"section-title light\">See My Appearances</h2>")
+        for v in g.videos {
+            video_facade(video_id(v), mut out)
+        }
+        out.push_str("</div></div>")
+    } else {
+        if !g.title.is_empty() { out.push_str("<h2 class=\"section-title light\">"); txt(g.title, mut out); out.push_str("</h2>") }
+        if g.kind == "social" { out.push_str("<div class=\"social-grid\">"); for c in g.cards { card(c, "social-link", "social-svg", mut out) }; out.push_str("</div>") }
+        else if g.kind == "support" { out.push_str("<div class=\"payment-grid\">"); for c in g.cards { card(c, "payment-card", "payment-img", mut out) }; out.push_str("</div>") }
+        else if g.kind == "church" {
+            out.push_str("<div class=\"two-col\"><div class=\"col\"><div class=\"church-text\">")
+            for t in g.text { paragraph(t, mut out) }
+            out.push_str("</div></div><div class=\"col church-action\">")
+            for c in g.cards { card(c, "action-card", "church-cover", mut out) }
+            out.push_str("</div></div>")
+        } else {
+            if g.kind == "consultation" { out.push_str("<div class=\"ai-services-box\">") }
+            if g.kind == "mail" { out.push_str("<div class=\"address-block\">") }
+            for t in g.text { paragraph(t, mut out) }
+            if g.kind == "mail" { out.push_str("</div>") }
+            let cls = if g.kind == "important-pages" { "important-link" } else { "action-card" }
+            for c in g.cards { card(c, cls, "section-image", mut out) }
+            if g.kind == "contact" {
+                out.push_str("<div class=\"contact-form\"><p>Preview: live Beep feed and message delivery have not been connected.</p><label>Name<input disabled></label><label>Email<input type=\"email\" disabled></label><label>Message<textarea disabled></textarea></label><button class=\"btn\" disabled>Send Me a Message</button></div>")
+            }
+            if g.kind == "consultation" { out.push_str("</div>") }
+        }
+    }
+    out.push_str("</div></section>")
+}
+priv fn homepage(p: Portal) -> str {
+    let out = std.bytes.Bytes.with_capacity(16384)
+    document_start(p, p.title, false, mut out)
+    out.push_str("<header class=\"memorial-banner\"><div class=\"memorial-inner\"><div class=\"memorial-text-group\"><span class=\"memorial-text\">")
+    txt(p.memorial_message, mut out)
+    out.push_str("</span><span class=\"memorial-name\">")
+    txt(p.memorial_name, mut out)
+    out.push_str("</span><span class=\"memorial-dates\">")
+    txt(p.memorial_dates, mut out)
+    out.push_str("</span></div><div class=\"memorial-photo\">")
+    picture(p.memorial_image, p.memorial_name, "", mut out)
+    out.push_str("</div></div></header><section id=\"hero\" class=\"hero-section\"><div class=\"hero-bg-animation\"></div><div class=\"hero-content\">")
+    picture(p.hero_image, p.hero_alt, "hero-card-img", mut out)
+    out.push_str("</div></section>")
+    for g in p.sections { render_group(g, mut out) }
+    out.push_str("<footer class=\"copyright-section\">")
+    picture(p.copyright_image, "Copyright notice", "copyright-logo", mut out)
+    out.push_str("</footer></main></body></html>")
+    out.into_str_lossy()
+}
+priv fn article_html(p: Portal, a: PortalArticle) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    document_start(p, a.title, true, mut out)
+    out.push_str("<article class=\"post-container\"><header class=\"post-header\"><h1 class=\"post-title\">")
+    txt(a.title, mut out)
+    out.push_str("</h1><p class=\"post-meta\">")
+    txt(a.date, mut out)
+    out.push_str("</p></header><div class=\"post-content\">")
+    for t in a.paragraphs {
+        if is_video_block(t) { video_facade(video_ref(t), mut out) } else { paragraph(t, mut out) }
+    }
+    out.push_str("</div><footer class=\"post-footer\"><a class=\"back-link\" href=\"/\">← Back to home</a></footer></article></main></body></html>")
+    out.into_str_lossy()
+}
+priv fn blog_html(p: Portal) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    document_start(p, "Posts", false, mut out)
+    out.push_str("<div class=\"post-container\"><h1 class=\"archive-title\">Posts</h1>")
+    for a in p.articles {
+        out.push_str("<article class=\"post-card\"><h2><a href=\"/")
+        attr(a.slug, mut out)
+        out.push_str("/\">")
+        txt(a.title, mut out)
+        out.push_str("</a></h2><time>")
+        txt(a.date, mut out)
+        out.push_str("</time></article>")
+    }
+    // Include observed recent posts whose bodies still live at source.
+    for g in p.sections {
+        if g.kind == "writings" {
+            for c in g.cards {
+                if c.href.starts_with("https://") { card(c, "post-card", "post-image", mut out) }
+            }
+        }
+    }
+    out.push_str("<a href=\"/\">← Back to home</a></div></main></body></html>")
+    out.into_str_lossy()
+}
+pub fn compile_portal(p: Portal) -> Vec<Artifact> fails { Error } {
+    validate_portal(p)?
+    let out: Vec<Artifact> = Vec.with_capacity(p.articles.len() + 4)
+    out.push(Artifact { path: "index.html", content: homepage(p) })
+    out.push(Artifact { path: "theme.css", content: portal_css() })
+    out.push(Artifact { path: "portal.js", content: portal_js() })
+    out.push(Artifact { path: "blog/index.html", content: blog_html(p) })
+    for a in p.articles {
+        out.push(Artifact { path: "${a.slug}/index.html", content: article_html(p, a) })
+    }
+    out
+}
