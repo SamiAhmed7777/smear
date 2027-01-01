@@ -1,0 +1,46 @@
+namespace smear
+priv fn demo_portal() -> Portal fails { Error } {
+    std.json.decode<Portal>("{\"schema\":1,\"title\":\"Example <title>\",\"description\":\"\\\" test\",\"memorial_message\":\"Welcome\",\"memorial_name\":\"Example\",\"memorial_dates\":\"\",\"memorial_image\":\"\",\"hero_image\":\"/assets/hero.png\",\"hero_alt\":\"Example hero\",\"copyright_image\":\"\",\"sections\":[{\"kind\":\"social\",\"title\":\"Social\",\"text\":[],\"cards\":[{\"title\":\"A <link>\",\"detail\":\"\",\"href\":\"https://example.org/\",\"image\":\"\",\"icon\":\"telegram\",\"copy_text\":\"\"}],\"videos\":[]}],\"articles\":[{\"slug\":\"hello\",\"title\":\"Hello <world>\",\"date\":\"2027\",\"paragraphs\":[\"A <script> story\"]}]}") ?? fail .InvalidJson
+}
+test "portal exports theme, scripts, home, archive and article from Blood" {
+    let p = demo_portal()?
+    let artifacts = compile_portal(p)?
+    assert artifacts.len() == 5
+    assert artifacts[0].path == "index.html"
+    assert artifacts[1].path == "theme.css"
+    assert artifacts[2].path == "portal.js"
+    assert artifacts[3].path == "blog/index.html"
+    assert artifacts[4].path == "hello/index.html"
+    assert artifacts[0].content.contains("Example &lt;title&gt;")
+    assert artifacts[0].content.contains("noindex,nofollow")
+    assert artifacts[4].content.contains("A &lt;script&gt; story")
+    assert !artifacts[4].content.contains("<script> story")
+    assert artifacts[3].content.contains("/hello/")
+}
+test "portal refuses unsafe card URLs and media" {
+    let p = demo_portal()?
+    for url in ["javascript:alert(1)", "https://", "//example.org", "https:///example.org", "/../secret", "data:text/html,unsafe"] {
+        p.sections[0].cards[0].href = url
+        assert (try compile_portal(p)).is_err()
+    }
+    p.sections[0].cards[0].href = "https://example.org/"
+    p.hero_image = "/assets/../secret.png"
+    assert (try compile_portal(p)).is_err()
+}
+test "portal rejects duplicate sections and reserved article routes" {
+    let p = demo_portal()?
+    let duplicate = p.sections[0].clone()
+    p.sections.push(move duplicate)
+    assert (try compile_portal(p)).is_err()
+    let other = demo_portal()?
+    other.articles[0].slug = "blog"
+    assert (try compile_portal(other)).is_err()
+}
+test "portal validates video embeds and dispatcher" {
+    let p = demo_portal()?
+    p.sections[0].videos.push("invalid")
+    assert (try compile_portal(p)).is_err()
+    let good = demo_portal()?
+    let request = Request { action: "compile-portal", site: .None, page: .None, slug: .None, expected: .None, title: .None, description: .None, portal: .Some(move good) }
+    assert execute(std.json.encode(request))?.artifacts.len() == 5
+}
