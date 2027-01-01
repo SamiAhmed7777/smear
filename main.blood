@@ -8,6 +8,7 @@ pub struct Request {
     pub expected: Option<u64>
     pub title: Option<str>
     pub description: Option<str>
+    pub portal: Option<Portal>
 }
 @derive(std.Json)
 pub struct Reply {
@@ -22,6 +23,10 @@ pub fn execute(json: str) -> Reply fails { Error } {
     if req.action == "new" {
         let site = new_site(req.title ?? fail .InvalidSite, req.description ?? "")?
         return Reply { site: .Some(move site), artifacts: move empty, revision: .None }
+    }
+    if req.action == "compile-portal" {
+        let p = req.portal ?? fail .InvalidSite
+        return Reply { site: .None, artifacts: compile_portal(p)?, revision: .None }
     }
     let s = req.site ?? fail .InvalidSite
     validate(s)?
@@ -49,7 +54,7 @@ pub fn main() -> () needs { std.sys.Stdio } fails { std.sys.IoError, std.Malform
 test "actual command dispatcher creates and exports a site" {
     let r = execute("{\"action\":\"new\",\"title\":\"Demo\"}")?
     let s = r.site ?? fail Error.InvalidSite
-    let cmd = Request { action: "compile", site: .Some(move s), page: .None, slug: .None, expected: .None, title: .None, description: .None }
+    let cmd = Request { action: "compile", site: .Some(move s), page: .None, slug: .None, expected: .None, title: .None, description: .None, portal: .None }
     let out = execute(std.json.encode(cmd))?
     assert out.site.is_none()
     assert out.artifacts.len() == 1
