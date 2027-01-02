@@ -1,0 +1,2 @@
+# Optional audited primitive binding; pin reviewed distribution hashes before deployment.
+coincurve==21.0.0
