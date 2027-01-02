@@ -24,7 +24,7 @@ current revision. This is local authoring, not authentication or a network API.
 
 Content is plain-text paragraph and heading blocks, plus `video` blocks. Rendering escapes title,
 description and content, restricts slugs, excludes draft pages and includes
-semantic landmarks and visible keyboard focus. The theme is built-in; no
+semantic landmarks and visible keyboard focus. Four bounded theme presets are built in; no
 arbitrary markup, media uploads or plug-ins yet. Rebuild into a new directory so
 unpublished content cannot survive as stale output. Deploy only public artifacts,
 never authoring JSON containing drafts.
@@ -44,6 +44,49 @@ Next: native executable acceptance, persistent revision store (using Blood
 bsqlite), authoring UI, safe media pipeline, theme API and export/import.
 Existing Bloodpress is an independent WordPress compatibility project;
 Smear is not a fork or duplicate of that project.
+
+## Smear Studio — visual website builder
+
+Start the local editor (Python standard library only; Blood remains the actual
+renderer):
+
+```sh
+blood build -o smear
+python3 tools/studio.py ./smear
+```
+
+Open the printed loopback URL. Click **New site**, choose a theme, create pages,
+drag heading/text/video blocks from the palette, reorder using the drag handle
+or arrow buttons, edit the text, and save a draft. Preview uses actual Blood HTML
+with scripts and external images disabled for authoring safety. Switch between
+desktop and mobile widths. Publish a saved page to include it in **Export website**. Saving later draft
+edits retains the previous published version. Publish site style explicitly to
+change the exported theme. Export downloads a ZIP of the last-published
+artifacts. **Save project** downloads both editable and last-published JSON
+snapshots; keep it private and reopen it to continue editing. The site does not need a database, PHP, or a runtime to
+serve the exported static files.
+
+People and agents can use the same schema-1 project JSON (inside the
+`smear-studio-1` envelope); stable block IDs survive reorder. An optional `theme`
+is one of `paper`, `midnight`, `studio`, and `garden`. The native
+`new`, `save`, `publish`, `unpublish`, and `compile` commands remain
+the source of truth. The Studio exposes local `/api/project` actions `snapshot`, `new`, `open`,
+`save`, `settings`, `publish`, `unpublish`, `publish_site`, and `save_file`.
+Trusted local agents read the current snapshot and submit a mutation with its
+`project_revision` plus the page revision for edits. Stale updates return 409,
+and no draft edits replace the published snapshot before explicit publication.
+The process-local authoritative state is shared across browser tabs and local
+agents, not durable across server restarts; save/reopen the project file.
+The loopback-only origin/token guard is not a multi-user login system. Never
+expose it to untrusted local processes or the internet. Layout columns, arbitrary
+CSS, media uploads, multi-user hosting and durable atomic storage remain future work.
+Never expose the local Studio directly to the internet.
+
+Native acceptance: `python3 tools/test_studio.py ./smear` checks the actual
+compiler/HTTP/ZIP flow, stale revision rejection, draft exclusion, allowed
+theme, escaping, stale project rejection, published snapshot preservation,
+reopen, unpublish and origin/token rejection. Manual drag/drop and
+responsive UI testing are separate from this protocol check.
 
 ## Personal website reference migration (preview)
 The owner-selected migration target is `blood.sami-ahmed.net`, separate from

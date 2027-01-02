@@ -1,8 +1,8 @@
 namespace smear
 priv fn sample(slug: str, title: str, status: str) -> Page {
     let b: Vec<Block> = Vec.with_capacity(2)
-    b.push(Block { kind: "heading", text: "Welcome" })
-    b.push(Block { kind: "paragraph", text: "<script>alert(1)</script> & text" })
+    b.push(Block { id: .None, kind: "heading", text: "Welcome" })
+    b.push(Block { id: .None, kind: "paragraph", text: "<script>alert(1)</script> & text" })
     Page { slug: slug.clone(), title: title.clone(), status: status.clone(), revision: 1, blocks: move b }
 }
 test "drafts never appear in static export" {
@@ -68,9 +68,9 @@ test "unpublishing suppresses the entire page" {
 test "video blocks accept YouTube ids and links and reject others" {
     let s = new_site("Site", "Desc")?
     let blocks: Vec<Block> = Vec.with_capacity(3)
-    blocks.push(Block { kind: "paragraph", text: "Before" })
-    blocks.push(Block { kind: "video", text: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s" })
-    blocks.push(Block { kind: "video", text: "nf5zOiLKjVI" })
+    blocks.push(Block { id: .None, kind: "paragraph", text: "Before" })
+    blocks.push(Block { id: .None, kind: "video", text: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s" })
+    blocks.push(Block { id: .None, kind: "video", text: "nf5zOiLKjVI" })
     s.pages.push(Page { slug: "watch", title: "Watch", status: "published", revision: 1, blocks: move blocks })
     let p = compile_site(s)?
     assert p[1].content.contains("data-video=\"dQw4w9WgXcQ\"")
@@ -83,9 +83,22 @@ test "video blocks accept YouTube ids and links and reject others" {
     assert p[0].content.contains("<script src=\"smear.js\" defer></script>")
     for bad in ["https://example.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/short", "not a video", "", "https://youtu.be/dQw4w9WgXcQ/extra", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&&t=1", "https://youtu.be/dQw4w9WgXcQ&t=1", "https://www.youtube.com/watch?v=dQw4w9WgXcQ/extra", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&&x=2", "https://youtu.be/dQw4w9WgXcQ?x=1&&y"] {
         let b: Vec<Block> = Vec.with_capacity(1)
-        b.push(Block { kind: "video", text: bad.clone() })
+        b.push(Block { id: .None, kind: "video", text: bad.clone() })
         let t = new_site("Site", "Desc")?
         t.pages.push(Page { slug: "bad", title: "Bad", status: "published", revision: 1, blocks: move b })
         assert (try compile_site(t)).is_err()
     }
+}
+
+test "legacy JSON still compiles and known theme changes native CSS" {
+    let legacy = execute("{\"action\":\"compile\",\"site\":{\"schema\":1,\"title\":\"Legacy\",\"description\":\"\",\"pages\":[]}}")?
+    assert legacy.artifacts[0].content.contains("Legacy")
+    let dark = execute("{\"action\":\"compile\",\"site\":{\"schema\":1,\"title\":\"Studio\",\"description\":\"\",\"pages\":[],\"theme\":\"midnight\"}}")?
+    assert dark.artifacts[0].content.contains("#101827")
+}
+
+test "stable block IDs survive native decoding and output order" {
+    let r = execute("{\"action\":\"compile\",\"site\":{\"schema\":1,\"title\":\"IDs\",\"description\":\"\",\"pages\":[{\"slug\":\"welcome\",\"title\":\"Welcome\",\"status\":\"published\",\"revision\":1,\"blocks\":[{\"id\":\"b-second\",\"kind\":\"paragraph\",\"text\":\"Second\"},{\"id\":\"b-first\",\"kind\":\"heading\",\"text\":\"First\"}]}]}}")?
+    assert r.artifacts.len() == 2
+    assert r.artifacts[1].content.contains("<p>Second</p><h2>First</h2>")
 }
