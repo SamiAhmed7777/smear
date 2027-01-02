@@ -3,8 +3,10 @@ const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="smear-token"]').content;
 const kinds = ["heading", "paragraph", "video"];
 let site = null, published = null, projectRevision = 0, draft = null, expected = 0, dirty = false, busy = false;
-let projectDirty = false, dragging = null;
+let projectDirty = false, settingsDirty = false, dragging = null;
 const clone = x => JSON.parse(JSON.stringify(x));
+const hasPublicPage = slug => !!published?.pages?.some(p => p.slug === slug);
+const pageLabel = p => p.status === "published" ? "Published" : hasPublicPage(p.slug) ? "Draft · public copy retained" : "Draft";
 const say = message => { $("status").textContent = message; };
 const element = (tag, text, cls) => {
   const x = document.createElement(tag);
@@ -48,27 +50,29 @@ function controls() {
   $("addPage").disabled = busy || !site;
   $("saveDraft").disabled = busy || !draft;
   $("publish").disabled = busy || !draft || expected === 0 || dirty || draft.status === "published";
-  $("unpublish").disabled = busy || !draft || expected === 0 || dirty || draft.status !== "published";
+  $("unpublish").disabled = busy || !draft || expected === 0 || dirty || !hasPublicPage(draft.slug);
   $("render").disabled = busy || !site;
   for (const el of document.querySelectorAll(".palette button")) el.disabled = busy || !draft;
   $("slug").readOnly = expected > 0;
 }
 function canDiscard(all = false) {
-  return !(dirty || (all && projectDirty)) || window.confirm("Discard unsaved changes?");
+  return !(dirty || (all && (projectDirty || settingsDirty))) || window.confirm("Discard unsaved changes?");
 }
 function markDirty() { dirty = true; controls(); $("pageStatus").textContent = "Unsaved edits"; }
-function setSite(s, changed = true) {
+function setSite(s, changed = true, resetSettings = false) {
   if (!s || s.schema !== 1 || !Array.isArray(s.pages)) throw new Error("Compiler did not return a site");
   site = s; projectDirty = changed;
-  $("siteTitle").value = s.title; $("description").value = s.description;
-  $("theme").value = s.theme || "paper";
+  if(!settingsDirty || resetSettings){
+    $("siteTitle").value = s.title; $("description").value = s.description;
+    $("theme").value = s.theme || "paper";settingsDirty=false;
+  }
   showPages(); controls();
 }
 function showPages() {
   $("pages").replaceChildren();
   if (!site) return;
   for (const p of site.pages) {
-    const el = button(p.title + (p.status === "published" ? " • Published" : " • Draft"), () => {
+    const el = button(p.title + " • " + pageLabel(p), () => {
       if (!canDiscard()) return;
       select(p.slug);
     });
@@ -84,7 +88,7 @@ function select(slug) {
 }
 function showEditor(focus = false) {
   $("canvas").hidden = !draft; $("empty").hidden = !!draft;
-  $("pageStatus").textContent = draft ? (dirty ? "Unsaved edits" : draft.status + " · revision " + expected) : "No page selected";
+  $("pageStatus").textContent = draft ? (dirty ? "Unsaved edits" : pageLabel(draft) + " · revision " + expected) : "No page selected";
   if (draft) {
     $("pageTitle").value = draft.title; $("slug").value = draft.slug;
     renderBlocks();
@@ -154,22 +158,23 @@ $("slug").oninput=()=>{if(expected===0){draft.slug=$("slug").value;markDirty();}
 $("new").onclick=()=>run(async()=>{
   if(!canDiscard(true))return;
   const r=await core({action:"new",title:"My website",description:""});
-  setSite(r.site);select(null);newPage();say("New site. Add blocks, save a draft, then publish.");
+  setSite(r.site,true,true);select(null);newPage();say("New site. Add blocks, save a draft, then publish.");
 });
 $("addPage").onclick=newPage;
 $("apply").onclick=()=>run(async()=>{
   const r=await core({action:"settings",title:$("siteTitle").value,description:$("description").value,theme:$("theme").value});
-  setSite(r.site);say("Working style saved. Refresh preview to see it; public output is unchanged.");
+  settingsDirty=false;setSite(r.site);say("Working style saved. Refresh preview to see it; public output is unchanged.");
 });
 $("publishSite").onclick=()=>run(async()=>{
+  if(settingsDirty)throw new Error("Save site settings first.");
   if(!window.confirm("Publish the saved site name, description and style?"))return;
   const r=await core({action:"publish_site"});setSite(r.site);say("Site settings published. Published pages are retained.");
 });
 $("reload").onclick=()=>run(async()=>{
-  if(!canDiscard())return;
+  if(!canDiscard(true))return;
   const r=await core({action:"snapshot"});
   if(!r.site){say("No shared project open.");return;}
-  const slug=draft?.slug;setSite(r.site,true);select(slug||r.site.pages[0]?.slug);say("Latest shared project loaded.");
+  const slug=draft?.slug;setSite(r.site,true,true);select(slug||r.site.pages[0]?.slug);say("Latest shared project loaded.");
 });
 $("saveDraft").onclick=()=>run(async()=>{
   if(!draft)return;
@@ -190,17 +195,18 @@ function download(blob, name) {
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 $("saveProject").onclick=()=>run(async()=>{
-  if(dirty)throw new Error("Save the current page draft first.");
+  if(dirty||settingsDirty)throw new Error("Save the page draft and site settings first.");
   const snap=await core({action:"save_file"});
   download(new Blob([JSON.stringify({format:"smear-studio-1",working:snap.site,published:snap.published},null,2)+"\n"],{type:"application/json"}),"smear-project.json");
   projectDirty=false;say("Project file downloaded. It contains editable drafts; keep it private.");
 });
+$("openButton").onclick=()=>$("open").click();
 $("open").onchange=()=>run(async()=>{
   const file=$("open").files[0];$("open").value="";
   if(!file||!canDiscard(true))return;
   if(file.size>8*1024*1024)throw new Error("Project file is too large.");
   const data=JSON.parse(await file.text());
-  const r=await core({action:"open",document:data});setSite(r.site,false);select(r.site.pages[0]?.slug);say("Project opened and validated.");
+  const r=await core({action:"open",document:data});setSite(r.site,false,true);select(r.site.pages[0]?.slug);say("Project opened and validated.");
 });
 $("export").onclick=()=>run(async()=>{
   if(dirty)throw new Error("Save the current draft before exporting.");
@@ -223,7 +229,8 @@ $("render").onclick=()=>run(async()=>{
 });
 $("mobile").onclick=()=>$("preview").classList.add("mobile");
 $("desktop").onclick=()=>$("preview").classList.remove("mobile");
-window.addEventListener("beforeunload",ev=>{if(dirty||projectDirty){ev.preventDefault();ev.returnValue="";}});
+window.addEventListener("beforeunload",ev=>{if(dirty||projectDirty||settingsDirty){ev.preventDefault();ev.returnValue="";}});
+for(const id of ["siteTitle","description","theme"]){$(id).oninput=()=>{settingsDirty=true;};}
 controls();
 
 run(async()=>{

@@ -89,8 +89,17 @@ class StudioTest(unittest.TestCase):
             self.assertIn("&lt;script&gt;",html)
             self.assertNotIn("<script>alert(1)</script>",html)
             self.assertLess(html.index("Literal"),html.index("A heading"))
-        snap=self.call({"action":"unpublish","slug":"welcome","expected":4,"project_revision":rev})
+        # Explicitly unpublish a prior public copy while newer private edits exist.
+        draft=snap["site"]["pages"][0]
+        draft["blocks"][0]["text"]="Private newer edit"
+        snap=self.call({"action":"save","page":draft,"expected":4,"project_revision":rev})
         rev=snap["project_revision"]
+        self.assertEqual(snap["site"]["pages"][0]["status"],"draft")
+        self.assertEqual(snap["published"]["pages"][0]["status"],"published")
+        snap=self.call({"action":"unpublish","slug":"welcome","expected":5,"project_revision":rev})
+        rev=snap["project_revision"]
+        self.assertEqual(snap["site"]["pages"][0]["blocks"][0]["text"],"Private newer edit")
+        self.assertEqual(snap["site"]["pages"][0]["status"],"draft")
         with zipfile.ZipFile(io.BytesIO(exported(rev))) as z:
             self.assertEqual(z.namelist(),["index.html"])
         with self.assertRaises(urllib.error.HTTPError) as e:
