@@ -1,0 +1,125 @@
+"""Run the real native compiler behind the local Studio and test the authoring protocol."""
+import argparse
+import io
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+
+class StudioTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.proc = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).with_name("studio.py")), cls.binary],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        line = cls.proc.stdout.readline().strip()
+        if not line.startswith("Smear Studio: "):
+            cls.proc.terminate()
+            raise RuntimeError("Studio did not start")
+        cls.base = line.removeprefix("Smear Studio: ").rstrip("/")
+        with urllib.request.urlopen(cls.base + "/", timeout=5) as r:
+            html = r.read().decode()
+        cls.token = re.search(r'name="smear-token" content="([^"]+)"', html)[1]
+        assert "Page builder" in html
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=5)
+        cls.proc.stdout.close()
+        cls.proc.stderr.close()
+    def call(self, body, path="/api/project", token=None, origin=None):
+        req = urllib.request.Request(self.base+path, data=json.dumps(body).encode(), headers={
+            "Content-Type":"application/json", "X-Smear-Token": self.token if token is None else token,
+            "Origin":self.base if origin is None else origin
+        })
+        with urllib.request.urlopen(req,timeout=60) as r:
+            raw=r.read()
+            return raw if path=="/api/export" else json.loads(raw)
+    def test_authoring_and_export(self):
+        snap=self.call({"action":"snapshot"})
+        self.assertEqual(snap["project_revision"],0)
+        snap=self.call({"action":"new","title":"Studio Test","description":"Example","project_revision":0})
+        rev=snap["project_revision"]
+        page={"slug":"welcome","title":"Welcome","status":"draft","revision":1,
+              "blocks":[{"id":"b-first","kind":"heading","text":"A heading"},{"id":"b-second","kind":"paragraph","text":"Literal <script>alert(1)</script>"}]}
+        snap=self.call({"action":"save","page":page,"expected":0,"project_revision":rev})
+        rev=snap["project_revision"]
+        self.assertEqual(snap["site"]["pages"][0]["status"],"draft")
+        def exported(revision):
+            return self.call({"action":"compile","project_revision":revision},"/api/export")
+        with zipfile.ZipFile(io.BytesIO(exported(rev))) as z:
+            self.assertEqual(z.namelist(),["index.html"])
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"publish","slug":"welcome","expected":0,"project_revision":rev})
+        self.assertEqual(e.exception.code,400)
+        snap=self.call({"action":"publish","slug":"welcome","expected":1,"project_revision":rev})
+        rev=snap["project_revision"]
+        original=exported(rev)
+        # Simulate human reorder while an agent still has the old revision.
+        page=snap["site"]["pages"][0]
+        page["blocks"].reverse()
+        snap=self.call({"action":"save","page":page,"expected":2,"project_revision":rev})
+        self.assertEqual(snap["site"]["pages"][0]["blocks"][0]["id"],"b-second")
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"settings","title":"Studio Test","description":"Example","theme":"midnight","project_revision":rev})
+        self.assertEqual(e.exception.code,409)
+        rev=snap["project_revision"]
+        with zipfile.ZipFile(io.BytesIO(original)) as before, zipfile.ZipFile(io.BytesIO(exported(rev))) as after:
+            self.assertEqual(before.read("welcome.html"),after.read("welcome.html"))
+        snap=self.call({"action":"settings","title":"Studio Test","description":"Example","theme":"midnight","project_revision":rev})
+        rev=snap["project_revision"]
+        bundle={"format":"smear-studio-1","working":snap["site"],"published":snap["published"]}
+        snap=self.call({"action":"open","document":bundle,"project_revision":rev})
+        rev=snap["project_revision"]
+        self.assertEqual(snap["site"]["theme"],"midnight")
+        self.assertEqual(snap["site"]["pages"][0]["blocks"][0]["id"],"b-second")
+        with zipfile.ZipFile(io.BytesIO(exported(rev))) as z:
+            self.assertNotIn(b"#101827",z.read("welcome.html"))
+        snap=self.call({"action":"publish","slug":"welcome","expected":3,"project_revision":rev})
+        snap=self.call({"action":"publish_site","project_revision":snap["project_revision"]})
+        rev=snap["project_revision"]
+        with zipfile.ZipFile(io.BytesIO(exported(rev))) as z:
+            self.assertEqual(set(z.namelist()),{"index.html","welcome.html"})
+            html=z.read("welcome.html").decode()
+            self.assertIn("#101827",html)
+            self.assertIn("&lt;script&gt;",html)
+            self.assertNotIn("<script>alert(1)</script>",html)
+            self.assertLess(html.index("Literal"),html.index("A heading"))
+        # Explicitly unpublish a prior public copy while newer private edits exist.
+        draft=snap["site"]["pages"][0]
+        draft["blocks"][0]["text"]="Private newer edit"
+        snap=self.call({"action":"save","page":draft,"expected":4,"project_revision":rev})
+        rev=snap["project_revision"]
+        self.assertEqual(snap["site"]["pages"][0]["status"],"draft")
+        self.assertEqual(snap["published"]["pages"][0]["status"],"published")
+        snap=self.call({"action":"unpublish","slug":"welcome","expected":5,"project_revision":rev})
+        rev=snap["project_revision"]
+        self.assertEqual(snap["site"]["pages"][0]["blocks"][0]["text"],"Private newer edit")
+        self.assertEqual(snap["site"]["pages"][0]["status"],"draft")
+        with zipfile.ZipFile(io.BytesIO(exported(rev))) as z:
+            self.assertEqual(z.namelist(),["index.html"])
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"settings","title":"Studio Test","description":"Example","theme":"evil; background:url(https://example.invalid)","project_revision":rev})
+        self.assertEqual(e.exception.code,400)
+    def test_restrictions(self):
+        for options in ({"token":"wrong"},{"origin":"https://example.invalid"}):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.call({"action":"new","title":"No"},**options)
+            self.assertEqual(e.exception.code,403)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"arbitrary","project_revision":self.call({"action":"snapshot"})["project_revision"]})
+        self.assertEqual(e.exception.code,400)
+        for path in ("/studio.js","/studio.css"):
+            with urllib.request.urlopen(self.base+path,timeout=5) as r:
+                self.assertEqual(r.status,200)
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    args=parser.parse_args()
+    StudioTest.binary=args.binary
+    unittest.main(argv=[sys.argv[0]])

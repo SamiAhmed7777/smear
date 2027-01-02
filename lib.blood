@@ -6,6 +6,7 @@ namespace smear
 pub struct Block {
     pub kind: str
     pub text: str
+    pub id: Option<str>
 }
 @derive(std.Json)
 pub struct Page {
@@ -21,6 +22,7 @@ pub struct Site {
     pub title: str
     pub description: str
     pub pages: Vec<Page>
+    pub theme: Option<str>
 }
 @derive(std.Json)
 pub struct Artifact {
@@ -118,7 +120,12 @@ pub fn video_id(raw: str) -> str {
 }
 priv fn validate_page(p: Page) -> () fails { Error } {
     if !valid_slug(p.slug) || !safe_text(p.title, 240, false) || p.revision == 0 || (p.status != "draft" && p.status != "published") || p.blocks.len() > 128 { fail .InvalidPage }
-    for b in p.blocks {
+    for i in 0..p.blocks.len() {
+        let b = p.blocks[i]
+        if b.id is .Some(id) {
+            if !valid_slug(id) { fail .InvalidPage }
+            for j in 0..i { if (p.blocks[j].id ?? "") == id { fail .InvalidPage } }
+        }
         if b.kind == "heading" {
             if !safe_text(b.text, 240, false) { fail .InvalidPage }
         } else if b.kind == "paragraph" {
@@ -132,6 +139,8 @@ priv fn validate_page(p: Page) -> () fails { Error } {
 }
 pub fn validate(s: Site) -> () fails { Error } {
     if s.schema != 1 || !safe_text(s.title, 240, false) || !safe_text(s.description, 512, true) || s.pages.len() > 100 { fail .InvalidSite }
+    let theme = s.theme ?? "paper"
+    if theme != "paper" && theme != "midnight" && theme != "studio" && theme != "garden" { fail .InvalidSite }
     let total = 0u64
     for i in 0..s.pages.len() {
         let p = s.pages[i]
@@ -145,7 +154,7 @@ pub fn validate(s: Site) -> () fails { Error } {
     }
 }
 pub fn new_site(title: str, description: str) -> Site fails { Error } {
-    let s = Site { schema: 1, title: title.clone(), description: description.clone(), pages: Vec.with_capacity(8) }
+    let s = Site { schema: 1, title: title.clone(), description: description.clone(), pages: Vec.with_capacity(8), theme: .None }
     validate(s)?
     s
 }
@@ -199,7 +208,12 @@ priv fn start(s: Site, page_title: str, mut out: std.bytes.Bytes) {
     html.escape_text_into(s.title, mut out)
     out.push_str("</title><meta name=\"description\" content=\"")
     html.escape_attr_into(s.description, mut out)
-    out.push_str("\"><style>body{font:1.1rem/1.65 system-ui,sans-serif;color:#29232c;background:#faf8f5;margin:0}header,main,footer{max-width:46rem;margin:auto;padding:1rem 1.5rem}header{border-bottom:1px solid #d6cdcd}a{color:#8a193f;text-decoration:underline}a:focus-visible{outline:3px solid #8a193f;outline-offset:4px}h1,h2{line-height:1.25}p{white-space:pre-wrap;overflow-wrap:anywhere}.video-facade{position:relative;aspect-ratio:16/9;margin:1.25rem 0;background:#000}.video-facade iframe{position:absolute;inset:0;width:100%;height:100%;border:0}.video-facade .video-play{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:#000;cursor:pointer;display:block}.video-facade .video-play img{width:100%;height:100%;object-fit:cover;opacity:.85}.video-play-icon{position:absolute;top:50%;left:50%;width:68px;height:48px;margin:-24px 0 0 -34px;border-radius:12px;background:rgba(0,0,0,.65)}.video-play-icon::after{content:\"\";position:absolute;top:12px;left:26px;border-style:solid;border-width:12px 0 12px 20px;border-color:transparent transparent transparent #fff}.skip{position:absolute;left:-9999px}.skip:focus{position:static}footer{border-top:1px solid #d6cdcd}</style></head><body><a class=\"skip\" href=\"#main\">Skip to content</a><header><a href=\"index.html\">")
+    out.push_str("\"><style>body{font:1.1rem/1.65 system-ui,sans-serif;color:#29232c;background:#faf8f5;margin:0}header,main,footer{max-width:46rem;margin:auto;padding:1rem 1.5rem}header{border-bottom:1px solid #d6cdcd}a{color:#8a193f;text-decoration:underline}a:focus-visible{outline:3px solid #8a193f;outline-offset:4px}h1,h2{line-height:1.25}p{white-space:pre-wrap;overflow-wrap:anywhere}.video-facade{position:relative;aspect-ratio:16/9;margin:1.25rem 0;background:#000}.video-facade iframe{position:absolute;inset:0;width:100%;height:100%;border:0}.video-facade .video-play{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:#000;cursor:pointer;display:block}.video-facade .video-play img{width:100%;height:100%;object-fit:cover;opacity:.85}.video-play-icon{position:absolute;top:50%;left:50%;width:68px;height:48px;margin:-24px 0 0 -34px;border-radius:12px;background:rgba(0,0,0,.65)}.video-play-icon::after{content:\"\";position:absolute;top:12px;left:26px;border-style:solid;border-width:12px 0 12px 20px;border-color:transparent transparent transparent #fff}.skip{position:absolute;left:-9999px}.skip:focus{position:static}footer{border-top:1px solid #d6cdcd}")
+    let theme = s.theme ?? "paper"
+    if theme == "midnight" { out.push_str("body{background:#101827;color:#e5edf8}header,footer{border-color:#39465c}a{color:#8ec5ff}a:focus-visible{outline-color:#8ec5ff}") }
+    else if theme == "studio" { out.push_str("body{background:#fff;color:#182034;font-family:system-ui,sans-serif}header,main,footer{max-width:62rem}header,footer{border-color:#c5ccda}a{color:#1746a2}a:focus-visible{outline-color:#1746a2}") }
+    else if theme == "garden" { out.push_str("body{background:#f3f8f0;color:#20362a}header,footer{border-color:#c1d5c4}a{color:#23643e}a:focus-visible{outline-color:#23643e}") }
+    out.push_str("</style></head><body><a class=\"skip\" href=\"#main\">Skip to content</a><header><a href=\"index.html\">")
     html.escape_text_into(s.title, mut out)
     out.push_str("</a></header><main id=\"main\">")
 }
