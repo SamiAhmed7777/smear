@@ -105,6 +105,50 @@ class StudioTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.call({"action":"settings","title":"Studio Test","description":"Example","theme":"evil; background:url(https://example.invalid)","project_revision":rev})
         self.assertEqual(e.exception.code,400)
+    def test_beep_plugin(self):
+        with urllib.request.urlopen(self.base+"/api/plugins",timeout=5) as r:
+            catalog=json.loads(r.read())
+        self.assertEqual(catalog["packages"][0]["capabilities"],["render-inline-public-snapshot"])
+        initial=self.call({"action":"snapshot"})
+        snap=self.call({"action":"new","title":"Plugin test","project_revision":initial["project_revision"]})
+        rev=snap["project_revision"]
+        page={"slug":"feed","title":"Feed","status":"draft","revision":1,"blocks":[
+            {"id":"b-beep","kind":"beep-feed","text":json.dumps({"schema":1,"title":"Feed","entries":[
+                {"author":"Synthetic author","date":"2027-01-01","message":"<em>literal</em>"}]})}]}
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.call({"action":"save","page":page,"expected":0,"project_revision":rev})
+        self.assertEqual(err.exception.code,400)
+        grant={"id":"beep-feed","version":"0.1.0","capability":"render-inline-public-snapshot"}
+        snap=self.call({"action":"settings","title":"Plugin test","description":"","theme":"paper","plugins":[grant],"project_revision":rev})
+        rev=snap["project_revision"]
+        snap=self.call({"action":"save","page":page,"expected":0,"project_revision":rev})
+        rev=snap["project_revision"]
+        def exported(revision):
+            return self.call({"action":"compile","project_revision":revision},"/api/export")
+        with zipfile.ZipFile(io.BytesIO(exported(rev))) as z:
+            self.assertEqual(z.namelist(),["index.html"])
+        snap=self.call({"action":"publish","slug":"feed","expected":1,"project_revision":rev})
+        rev=snap["project_revision"]
+        original=exported(rev)
+        with zipfile.ZipFile(io.BytesIO(original)) as z:
+            html=z.read("feed.html").decode()
+            self.assertIn("&lt;em&gt;literal&lt;/em&gt;",html)
+            self.assertIn("Beep public feed snapshot; not live.",html)
+            self.assertNotIn("<script",html)
+        # Removing the plugin from the draft must not alter published content.
+        page=snap["site"]["pages"][0]
+        page["blocks"]=[{"id":"b-text","kind":"paragraph","text":"Replacement"}]
+        snap=self.call({"action":"save","page":page,"expected":2,"project_revision":rev})
+        snap=self.call({"action":"settings","title":"Plugin test","description":"","theme":"paper","plugins":[],"project_revision":snap["project_revision"]})
+        rev=snap["project_revision"]
+        with zipfile.ZipFile(io.BytesIO(original)) as before, zipfile.ZipFile(io.BytesIO(exported(rev))) as after:
+            self.assertEqual(before.read("feed.html"),after.read("feed.html"))
+        snap=self.call({"action":"publish","slug":"feed","expected":3,"project_revision":rev})
+        with zipfile.ZipFile(io.BytesIO(exported(snap["project_revision"]))) as z:
+            self.assertIn(b"Replacement",z.read("feed.html"))
+            self.assertNotIn(b"literal",z.read("feed.html"))
+        self.assertEqual(snap["published"].get("plugins"),[])
+
     def test_restrictions(self):
         for options in ({"token":"wrong"},{"origin":"https://example.invalid"}):
             with self.assertRaises(urllib.error.HTTPError) as e:

@@ -23,6 +23,7 @@ pub struct Site {
     pub description: str
     pub pages: Vec<Page>
     pub theme: Option<str>
+    pub plugins: Option<Vec<PluginGrant>>
 }
 @derive(std.Json)
 pub struct Artifact {
@@ -118,7 +119,7 @@ pub fn video_id(raw: str) -> str {
     if w.starts_with("v/") { return video_slice(w[2..w.len()], false) }
     ""
 }
-priv fn validate_page(p: Page) -> () fails { Error } {
+priv fn validate_page(p: Page, beep: bool) -> () fails { Error } {
     if !valid_slug(p.slug) || !safe_text(p.title, 240, false) || p.revision == 0 || (p.status != "draft" && p.status != "published") || p.blocks.len() > 128 { fail .InvalidPage }
     for i in 0..p.blocks.len() {
         let b = p.blocks[i]
@@ -132,6 +133,9 @@ priv fn validate_page(p: Page) -> () fails { Error } {
             if !safe_text(b.text, 4096, false) { fail .InvalidPage }
         } else if b.kind == "video" {
             if !safe_text(b.text, 4096, false) || video_id(b.text).is_empty() { fail .InvalidPage }
+        } else if b.kind == "beep-feed" {
+            if !beep { fail .InvalidPage }
+            let _snapshot = parse_beep_snapshot(b.text)?
         } else {
             fail .InvalidPage
         }
@@ -141,10 +145,15 @@ pub fn validate(s: Site) -> () fails { Error } {
     if s.schema != 1 || !safe_text(s.title, 240, false) || !safe_text(s.description, 512, true) || s.pages.len() > 100 { fail .InvalidSite }
     let theme = s.theme ?? "paper"
     if theme != "paper" && theme != "midnight" && theme != "studio" && theme != "garden" { fail .InvalidSite }
+    if s.plugins is .Some(grants) {
+        if grants.len() > 1 { fail .InvalidSite }
+        for grant in grants { if !valid_plugin_grant(grant) { fail .InvalidSite } }
+    }
+    let beep = beep_enabled(s)
     let total = 0u64
     for i in 0..s.pages.len() {
         let p = s.pages[i]
-        validate_page(p)?
+        validate_page(p, beep)?
         for j in 0..i {
             if s.pages[j].slug == p.slug { fail .DuplicateSlug }
         }
@@ -154,7 +163,7 @@ pub fn validate(s: Site) -> () fails { Error } {
     }
 }
 pub fn new_site(title: str, description: str) -> Site fails { Error } {
-    let s = Site { schema: 1, title: title.clone(), description: description.clone(), pages: Vec.with_capacity(8), theme: .None }
+    let s = Site { schema: 1, title: title.clone(), description: description.clone(), pages: Vec.with_capacity(8), theme: .None, plugins: .None }
     validate(s)?
     s
 }
@@ -232,7 +241,7 @@ priv fn video_block(id: str, mut out: std.bytes.Bytes) {
     out.push_str("/hqdefault.jpg\" alt=\"YouTube video thumbnail\" loading=\"lazy\"><span class=\"video-play-icon\" aria-hidden=\"true\"></span></button></div>")
 }
 pub fn video_js() -> str { "\"use strict\";\ndocument.addEventListener(\"click\", (event) => {\n  const button = event.target.closest(\"button[data-video]\");\n  if (!button) return;\n  const id = button.dataset.video;\n  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;\n  const frame = document.createElement(\"iframe\");\n  frame.src = \"https://www.youtube-nocookie.com/embed/\" + id + \"?autoplay=1\";\n  frame.title = button.dataset.title || \"YouTube video\";\n  frame.allow = \"encrypted-media; picture-in-picture; fullscreen\";\n  frame.allowFullscreen = true;\n  frame.setAttribute(\"loading\", \"lazy\");\n  button.replaceWith(frame);\n});\n" }
-priv fn page_html(s: Site, p: Page, with_js: bool) -> str {
+priv fn page_html(s: Site, p: Page, with_js: bool) -> str fails { Error } {
     let out = std.bytes.Bytes.with_capacity(4096)
     start(s, p.title, mut out)
     out.push_str("<article><h1>")
@@ -245,6 +254,8 @@ priv fn page_html(s: Site, p: Page, with_js: bool) -> str {
             out.push_str("</h2>")
         } else if b.kind == "video" {
             video_block(video_id(b.text), mut out)
+        } else if b.kind == "beep-feed" {
+            render_beep_snapshot(b.text, mut out)?
         } else {
             out.push_str("<p>")
             html.escape_text_into(b.text, mut out)
@@ -289,7 +300,7 @@ pub fn compile_site(s: Site) -> Vec<Artifact> fails { Error } {
     out.push(Artifact { path: "index.html", content: index_html(s, has_video) })
     for p in s.pages {
         if p.status == "published" {
-            out.push(Artifact { path: "${p.slug}.html", content: page_html(s, p, has_video) })
+            out.push(Artifact { path: "${p.slug}.html", content: page_html(s, p, has_video)? })
         }
     }
     if has_video { out.push(Artifact { path: "smear.js", content: video_js() }) }

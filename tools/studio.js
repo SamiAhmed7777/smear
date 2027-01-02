@@ -1,7 +1,9 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="smear-token"]').content;
-const kinds = ["heading", "paragraph", "video"];
+const kinds = ["heading", "paragraph", "video", "beep-feed"];
+const beepGrant = {id:"beep-feed",version:"0.1.0",capability:"render-inline-public-snapshot"};
+const beepEnabled = () => (site?.plugins || []).some(g => g.id === beepGrant.id && g.version === beepGrant.version && g.capability === beepGrant.capability);
 let site = null, published = null, projectRevision = 0, draft = null, expected = 0, dirty = false, busy = false;
 let projectDirty = false, settingsDirty = false, dragging = null;
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -52,7 +54,7 @@ function controls() {
   $("publish").disabled = busy || !draft || expected === 0 || dirty || draft.status === "published";
   $("unpublish").disabled = busy || !draft || expected === 0 || dirty || !hasPublicPage(draft.slug);
   $("render").disabled = busy || !site;
-  for (const el of document.querySelectorAll(".palette button")) el.disabled = busy || !draft;
+  for (const el of document.querySelectorAll(".palette button")) el.disabled = busy || !draft || (el.dataset.kind === "beep-feed" && !beepEnabled());
   $("slug").readOnly = expected > 0;
 }
 function canDiscard(all = false) {
@@ -64,7 +66,9 @@ function setSite(s, changed = true, resetSettings = false) {
   site = s; projectDirty = changed;
   if(!settingsDirty || resetSettings){
     $("siteTitle").value = s.title; $("description").value = s.description;
-    $("theme").value = s.theme || "paper";settingsDirty=false;
+    $("theme").value = s.theme || "paper";
+    $("beepEnabled").checked = beepEnabled();
+    settingsDirty=false;
   }
   showPages(); controls();
 }
@@ -103,8 +107,8 @@ function newPage() {
   expected = 0; dirty = true; showEditor(true); showPages();
 }
 function addBlock(kind, at = draft?.blocks.length ?? 0) {
-  if (busy || !draft || !kinds.includes(kind) || draft.blocks.length >= 128) return;
-  const defaults = {heading:"New heading",paragraph:"Write your text here.",video:""};
+  if (busy || !draft || !kinds.includes(kind) || (kind === "beep-feed" && !beepEnabled()) || draft.blocks.length >= 128) return;
+  const defaults = {heading:"New heading",paragraph:"Write your text here.",video:"", "beep-feed":JSON.stringify({schema:1,title:"Beep public feed",entries:[]},null,2)};
   draft.blocks.splice(at,0,{id:"b-"+crypto.randomUUID(),kind,text:defaults[kind]}); markDirty(); renderBlocks();
   $("blocks").children[at]?.querySelector("textarea")?.focus();
 }
@@ -140,10 +144,11 @@ function renderBlocks() {
       button("↓",()=>moveBlock(i,Math.min(draft.blocks.length,i+2)),"Move block "+(i+1)+" down"),
       button("Remove",()=>{draft.blocks.splice(i,1);markDirty();renderBlocks();$("drop").focus();},"Remove block "+(i+1)));
     header.append(handle,actions);card.append(header);
-    const input=element("textarea");input.rows=b.kind==="paragraph"?4:2;input.value=b.text;
+    const input=element("textarea");input.rows=b.kind==="beep-feed"?8:b.kind==="paragraph"?4:2;input.value=b.text;
     input.setAttribute("aria-label",b.kind+" block "+(i+1));
-    input.placeholder=b.kind==="video"?"YouTube video URL or ID":"Enter text";
+    input.placeholder=b.kind==="video"?"YouTube video URL or ID":b.kind==="beep-feed"?"Paste a public snapshot JSON (schema 1, title, entries: author, date, message)":"Enter text";
     input.oninput=()=>{b.text=input.value;markDirty();};
+    if(b.kind==="beep-feed") card.append(element("p","Public messages only. This snapshot is static and does not connect to a Beep account."));
     card.append(input);dropTarget(card,i);$("blocks").append(card);
   });
   dropTarget($("drop"),draft.blocks.length); controls();
@@ -162,8 +167,8 @@ $("new").onclick=()=>run(async()=>{
 });
 $("addPage").onclick=newPage;
 $("apply").onclick=()=>run(async()=>{
-  const r=await core({action:"settings",title:$("siteTitle").value,description:$("description").value,theme:$("theme").value});
-  settingsDirty=false;setSite(r.site);say("Working style saved. Refresh preview to see it; public output is unchanged.");
+  const r=await core({action:"settings",title:$("siteTitle").value,description:$("description").value,theme:$("theme").value,plugins:$("beepEnabled").checked?[beepGrant]:[]});
+  settingsDirty=false;setSite(r.site);say("Working style and plugins saved. Refresh preview to see them; public output is unchanged.");
 });
 $("publishSite").onclick=()=>run(async()=>{
   if(settingsDirty)throw new Error("Save site settings first.");
@@ -230,7 +235,7 @@ $("render").onclick=()=>run(async()=>{
 $("mobile").onclick=()=>$("preview").classList.add("mobile");
 $("desktop").onclick=()=>$("preview").classList.remove("mobile");
 window.addEventListener("beforeunload",ev=>{if(dirty||projectDirty||settingsDirty){ev.preventDefault();ev.returnValue="";}});
-for(const id of ["siteTitle","description","theme"]){$(id).oninput=()=>{settingsDirty=true;};}
+for(const id of ["siteTitle","description","theme","beepEnabled"]){$(id).oninput=()=>{settingsDirty=true;};}
 controls();
 
 run(async()=>{

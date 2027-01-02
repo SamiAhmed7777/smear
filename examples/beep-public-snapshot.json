@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "title": "Public feed example",
+  "entries": [
+    {
+      "author": "Example Author",
+      "date": "2027-01-01",
+      "message": "This is a synthetic public message; not from a real Beep account."
+    }
+  ]
+}
