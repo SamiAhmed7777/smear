@@ -1,7 +1,7 @@
-name: Smear native Studio and Beep registry
+name: Smear durable Studio and native compiler
 on:
   push:
-    branches: [feat/beep-plugin-registry]
+    branches: [feat/durable-studio]
     paths:
       - '**.blood'
       - 'examples/**'
@@ -46,6 +46,7 @@ jobs:
           python3 tools/plugin_registry.py verify
           python3 tools/test_plugin_registry.py
           python3 tools/test_studio_plugin_state.py
+          python3 tools/test_durable_state.py
           node tools/test_studio_ui.mjs
           python3 tools/test_studio.py "$RUNNER_TEMP/smear"
           python3 tools/publish.py "$RUNNER_TEMP/smear" examples/site.json "$RUNNER_TEMP/basic"

@@ -6,6 +6,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.error
 import urllib.request
@@ -14,7 +15,13 @@ import zipfile
 class StudioTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.proc = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).with_name("studio.py")), cls.binary],
+        cls.private_dir = tempfile.TemporaryDirectory()
+        cls.db = str(pathlib.Path(cls.private_dir.name)/"studio.sqlite3")
+        cls.start_studio()
+
+    @classmethod
+    def start_studio(cls):
+        cls.proc = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).with_name("studio.py")), cls.binary, "--project-db", cls.db],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         line = cls.proc.stdout.readline().strip()
         if not line.startswith("Smear Studio: "):
@@ -26,11 +33,17 @@ class StudioTest(unittest.TestCase):
         cls.token = re.search(r'name="smear-token" content="([^"]+)"', html)[1]
         assert "Page builder" in html
     @classmethod
-    def tearDownClass(cls):
+    def stop_studio(cls):
         cls.proc.terminate()
         cls.proc.wait(timeout=5)
         cls.proc.stdout.close()
         cls.proc.stderr.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stop_studio()
+        cls.private_dir.cleanup()
+
     def call(self, body, path="/api/project", token=None, origin=None):
         req = urllib.request.Request(self.base+path, data=json.dumps(body).encode(), headers={
             "Content-Type":"application/json", "X-Smear-Token": self.token if token is None else token,
@@ -72,6 +85,18 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(before.read("welcome.html"),after.read("welcome.html"))
         snap=self.call({"action":"settings","title":"Studio Test","description":"Example","theme":"midnight","project_revision":rev})
         rev=snap["project_revision"]
+        before_restart=snap
+        old_token=self.token
+        type(self).stop_studio()
+        type(self).start_studio()
+        self.assertNotEqual(old_token,self.token)
+        snap=self.call({"action":"snapshot"})
+        self.assertEqual(snap,before_restart)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"settings","title":"Stale agent","description":"","theme":"paper","project_revision":rev-1})
+        self.assertEqual(e.exception.code,409)
+        with zipfile.ZipFile(io.BytesIO(original)) as before, zipfile.ZipFile(io.BytesIO(exported(rev))) as after:
+            self.assertEqual(before.read("welcome.html"),after.read("welcome.html"))
         bundle={"format":"smear-studio-1","working":snap["site"],"published":snap["published"]}
         snap=self.call({"action":"open","document":bundle,"project_revision":rev})
         rev=snap["project_revision"]
@@ -141,6 +166,10 @@ class StudioTest(unittest.TestCase):
         snap=self.call({"action":"save","page":page,"expected":2,"project_revision":rev})
         snap=self.call({"action":"settings","title":"Plugin test","description":"","theme":"paper","plugins":[],"project_revision":snap["project_revision"]})
         rev=snap["project_revision"]
+        prior=snap
+        type(self).stop_studio()
+        type(self).start_studio()
+        self.assertEqual(self.call({"action":"snapshot"}),prior)
         with zipfile.ZipFile(io.BytesIO(original)) as before, zipfile.ZipFile(io.BytesIO(exported(rev))) as after:
             self.assertEqual(before.read("feed.html"),after.read("feed.html"))
         snap=self.call({"action":"publish","slug":"feed","expected":3,"project_revision":rev})

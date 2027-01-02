@@ -4,7 +4,7 @@ const token = document.querySelector('meta[name="smear-token"]').content;
 const kinds = ["heading", "paragraph", "video", "beep-feed"];
 const beepGrant = {id:"beep-feed",version:"0.1.0",capability:"render-inline-public-snapshot"};
 const beepEnabled = () => (site?.plugins || []).some(g => g.id === beepGrant.id && g.version === beepGrant.version && g.capability === beepGrant.capability);
-let site = null, published = null, projectRevision = 0, draft = null, expected = 0, dirty = false, busy = false;
+let site = null, published = null, projectRevision = 0, durable = false, draft = null, expected = 0, dirty = false, busy = false;
 let projectDirty = false, settingsDirty = false, dragging = null;
 const clone = x => JSON.parse(JSON.stringify(x));
 const hasPublicPage = slug => !!published?.pages?.some(p => p.slug === slug);
@@ -33,7 +33,7 @@ async function core(req, zip = false) {
   if (!res.ok) throw new Error((await res.json()).error || "Request failed");
   if(zip)return res.blob();
   const r=await res.json();
-  if(project){projectRevision=r.project_revision;published=r.published;}
+  if(project){projectRevision=r.project_revision;published=r.published;durable=r.persistent===true;$("storageMode").textContent=durable?"Saved locally":"Temporary session";}
   return r;
 }
 
@@ -59,6 +59,9 @@ function controls() {
 }
 function canDiscard(all = false) {
   return !(dirty || (all && (projectDirty || settingsDirty))) || window.confirm("Discard unsaved changes?");
+}
+function canReplace() {
+  return !site || window.confirm("Replace the current project? Save a portable project backup first if needed.");
 }
 function markDirty() { dirty = true; controls(); $("pageStatus").textContent = "Unsaved edits"; }
 function setSite(s, changed = true, resetSettings = false) {
@@ -161,7 +164,7 @@ for(const el of document.querySelectorAll("[data-kind]")){
 $("pageTitle").oninput=()=>{draft.title=$("pageTitle").value;markDirty();};
 $("slug").oninput=()=>{if(expected===0){draft.slug=$("slug").value;markDirty();}};
 $("new").onclick=()=>run(async()=>{
-  if(!canDiscard(true))return;
+  if(!canReplace())return;
   const r=await core({action:"new",title:"My website",description:""});
   setSite(r.site,true,true);select(null);newPage();say("New site. Add blocks, save a draft, then publish.");
 });
@@ -185,7 +188,7 @@ $("saveDraft").onclick=()=>run(async()=>{
   if(!draft)return;
   if(expected===0&&site.pages.some(p=>p.slug===draft.slug))throw new Error("That page slug is already in use.");
   const r=await core({action:"save",site,page:draft,expected});
-  const slug=draft.slug;setSite(r.site);select(slug);say("Draft saved in your project. Save project to keep a local file.");
+  const slug=draft.slug;setSite(r.site);select(slug);say(durable?"Draft saved to the private project database.":"Draft saved in memory; save a project file before closing.");
 });
 async function togglePublish(action) {
   if(!draft||dirty||expected===0)throw new Error("Save the draft first.");
@@ -202,14 +205,14 @@ function download(blob, name) {
 $("saveProject").onclick=()=>run(async()=>{
   if(dirty||settingsDirty)throw new Error("Save the page draft and site settings first.");
   const snap=await core({action:"save_file"});
-  download(new Blob([JSON.stringify({format:"smear-studio-1",working:snap.site,published:snap.published},null,2)+"\n"],{type:"application/json"}),"smear-project.json");
+  download(new Blob([JSON.stringify({format:"smear-studio-1",working:snap.site,published:snap.published})+"\n"],{type:"application/json"}),"smear-project.json");
   projectDirty=false;say("Project file downloaded. It contains editable drafts; keep it private.");
 });
 $("openButton").onclick=()=>$("open").click();
 $("open").onchange=()=>run(async()=>{
   const file=$("open").files[0];$("open").value="";
-  if(!file||!canDiscard(true))return;
-  if(file.size>8*1024*1024)throw new Error("Project file is too large.");
+  if(!file||!canReplace())return;
+  if(file.size>24*1024*1024)throw new Error("Project file is too large.");
   const data=JSON.parse(await file.text());
   const r=await core({action:"open",document:data});setSite(r.site,false,true);select(r.site.pages[0]?.slug);say("Project opened and validated.");
 });
@@ -234,7 +237,7 @@ $("render").onclick=()=>run(async()=>{
 });
 $("mobile").onclick=()=>$("preview").classList.add("mobile");
 $("desktop").onclick=()=>$("preview").classList.remove("mobile");
-window.addEventListener("beforeunload",ev=>{if(dirty||projectDirty||settingsDirty){ev.preventDefault();ev.returnValue="";}});
+window.addEventListener("beforeunload",ev=>{if(dirty||(!durable&&projectDirty)||settingsDirty){ev.preventDefault();ev.returnValue="";}});
 for(const id of ["siteTitle","description","theme","beepEnabled"]){$(id).oninput=()=>{settingsDirty=true;};}
 controls();
 
