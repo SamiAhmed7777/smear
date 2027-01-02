@@ -16,7 +16,7 @@ from project_store import ProjectStore, MAX_SNAPSHOT_BYTES
 
 ROOT = pathlib.Path(__file__).resolve().parent
 LIMIT = 8 * 1024 * 1024
-ACTIONS = {"new", "save", "publish", "unpublish", "compile"}
+ACTIONS = {"new", "save", "publish", "unpublish", "compile", "backup-project", "restore-project", "inspect-project-backup"}
 BEEP_GRANT = {"id": "beep-feed", "version": "0.1.0", "capability": "render-inline-public-snapshot"}
 ARTIFACT = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,79}\.html|smear\.js)\Z")
 ASSETS = {"/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
@@ -226,7 +226,7 @@ def serve(binary, port=0, project_db=None):
             supplied = self.headers.get("X-Smear-Token", "")
             if not self.local() or self.headers.get("Origin") != base or not secrets.compare_digest(supplied, token):
                 return self.error_json("Refused request", 403)
-            if self.path not in ("/api/core", "/api/export", "/api/project"):
+            if self.path not in ("/api/core", "/api/export", "/api/project", "/api/heritage"):
                 return self.error_json("Not found", 404)
             try:
                 if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
@@ -238,6 +238,23 @@ def serve(binary, port=0, project_db=None):
                 request = json.loads(self.rfile.read(size))
                 if self.path == "/api/project":
                     reply = project.apply(request)
+                elif self.path == "/api/heritage":
+                    action = request.get("action")
+                    project_id = request.get("project_id")
+                    checkpoint = request.get("checkpoint")
+                    if action == "backup-project":
+                        snap = project.apply({"action":"save_file","project_revision":request.get("project_revision")})
+                        if snap["site"] is None:
+                            raise ValueError("No open project")
+                        native = {"action":action,"project_id":project_id,"checkpoint":checkpoint,
+                                  "expected":request.get("expected"),"project":{"format":"smear-studio-1","working":snap["site"],"published":snap["published"]}}
+                    elif action == "restore-project":
+                        native = {"action":action,"project_id":project_id,"checkpoint":checkpoint,"version":request.get("version")}
+                    elif action == "inspect-project-backup":
+                        native = {"action":action,"project_id":project_id,"checkpoint":checkpoint}
+                    else:
+                        raise ValueError("Unsupported Heritage action")
+                    reply = invoke(binary,native)
                 elif self.path == "/api/export":
                     public = project.export_snapshot(request)
                     reply = invoke(binary, {"action": "compile", "site": public})

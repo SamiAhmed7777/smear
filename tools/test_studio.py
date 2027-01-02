@@ -178,6 +178,40 @@ class StudioTest(unittest.TestCase):
             self.assertNotIn(b"literal",z.read("feed.html"))
         self.assertEqual(snap["published"].get("plugins"),[])
 
+    def test_heritage_backup(self):
+        # Fixture includes a previous published Beep page and a separate draft.
+        fixture=json.loads((pathlib.Path(__file__).resolve().parents[1]/"examples/heritage-project.json").read_text())
+        rev=self.call({"action":"snapshot"})["project_revision"]
+        snap=self.call({"action":"open","document":fixture,"project_revision":rev})
+        rev=snap["project_revision"]
+        old_public=snap["published"]
+        first=self.call({"action":"backup-project","project_id":"demo","expected":0,"project_revision":rev},"/api/heritage")
+        self.assertEqual(first["record"]["version"],1)
+        self.assertEqual(self.call({"action":"snapshot"})["project_revision"],rev)
+        inspect=self.call({"action":"inspect-project-backup","project_id":"demo","checkpoint":first["checkpoint"]},"/api/heritage")
+        self.assertEqual(inspect["record"],first["record"])
+        snap=self.call({"action":"settings","title":"Updated private title","description":"","theme":"garden","project_revision":rev})
+        rev=snap["project_revision"]
+        self.assertEqual(snap["published"],old_public)
+        second=self.call({"action":"backup-project","project_id":"demo","checkpoint":first["checkpoint"],"expected":1,"project_revision":rev},"/api/heritage")
+        self.assertEqual(second["record"]["version"],2)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"backup-project","project_id":"demo","checkpoint":second["checkpoint"],"expected":1,"project_revision":rev},"/api/heritage")
+        self.assertEqual(e.exception.code,400)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call({"action":"backup-project","project_id":"demo","expected":0,"project_revision":rev-1},"/api/heritage")
+        self.assertEqual(e.exception.code,409)
+        restored=self.call({"action":"restore-project","project_id":"demo","checkpoint":second["checkpoint"],"version":1},"/api/heritage")
+        self.assertEqual(restored["project"],fixture)
+        self.assertEqual(self.call({"action":"snapshot"})["site"]["title"],"Updated private title")
+        # Explicit open is the only operation changing authoritative local state.
+        snap=self.call({"action":"open","document":restored["project"],"project_revision":rev})
+        self.assertEqual(snap["site"],fixture["working"])
+        self.assertEqual(snap["published"],fixture["published"])
+        with zipfile.ZipFile(io.BytesIO(self.call({"action":"compile","project_revision":snap["project_revision"]},"/api/export"))) as z:
+            self.assertEqual(set(z.namelist()),{"index.html","feed.html"})
+            self.assertIn(b"not live",z.read("feed.html"))
+
     def test_restrictions(self):
         for options in ({"token":"wrong"},{"origin":"https://example.invalid"}):
             with self.assertRaises(urllib.error.HTTPError) as e:

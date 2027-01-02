@@ -2,6 +2,6 @@ Package {
     name: "smear"
     version: "0.1.0"
     entry: "smear.main"
-    caps: [.Stdio]
-    deps: [Dep { name: "html", source: .Blood }]
+    caps: [.Stdio, .Fs]
+    deps: [Dep { name: "html", source: .Blood }, Dep { name: "heritage", caps: [.Fs], source: .Git { url: "https://github.com/SamiAhmed7777/heritage.git", rev: "d3de59fab8ceae6358bb426d6b555c5d205d2a24" } }]
 }

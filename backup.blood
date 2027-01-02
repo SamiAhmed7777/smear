@@ -1,0 +1,115 @@
+namespace smear
+
+// Only portable authoring content, never Studio session state or credentials.
+@derive(std.Json)
+pub struct Project {
+    pub format: str
+    pub working: Site
+    pub published: Site
+}
+@derive(std.Json)
+pub struct BackupRequest {
+    pub action: str
+    pub project_id: str
+    pub project: Option<Project>
+    pub checkpoint: Option<str>
+    pub expected: Option<u64>
+    pub version: Option<u64>
+}
+@derive(std.Json)
+pub struct BackupReply {
+    pub project: Option<Project>
+    pub checkpoint: Option<str>
+    pub record: heritage.Record
+}
+pub const MAX_PROJECT_BACKUP: u64 = 512 * 1024
+pub const MAX_BACKUP_CHECKPOINT: u64 = 2 * 1024 * 1024
+
+pub fn project_path(id: str) -> str fails { Error } {
+    // Heritage has a portable segment limit of 64, including the suffix.
+    if id.len() > 59 || !valid_slug(id) { fail .InvalidSite }
+    let path = "smear/${id}.json"
+    if !heritage.valid_path(path) { fail .InvalidSite }
+    path
+}
+pub fn validate_project(p: Project) -> () fails { Error } {
+    if p.format != "smear-studio-1" { fail .InvalidSite }
+    validate(p.working)?
+    validate(p.published)?
+    for page in p.working.pages {
+        for b in page.blocks { if b.id.is_none() { fail .InvalidPage } }
+    }
+    for page in p.published.pages {
+        if page.status != "published" { fail .InvalidPage }
+        for b in page.blocks { if b.id.is_none() { fail .InvalidPage } }
+    }
+}
+pub fn export_project(p: Project) -> str fails { Error } {
+    validate_project(p)?
+    let data = std.json.encode(p)
+    if data.len() > MAX_PROJECT_BACKUP { fail .InvalidSite }
+    data
+}
+pub fn import_project(data: str) -> Project fails { Error } {
+    if data.len() > MAX_PROJECT_BACKUP { fail .InvalidSite }
+    let project = std.json.decode<Project>(data) ?? fail .InvalidJson
+    validate_project(project)?
+    project
+}
+pub fn backup_project(p: Project, mut v: heritage.Vault, id: str, expected: u64) -> heritage.Record fails { Error, heritage.Error } {
+    let path = project_path(id)?
+    let data = export_project(p)?
+    if heritage.latest(v, path) is .Some(prior) { restore_project(v, id, prior.version)? }
+    heritage.put(mut v, path, std.bytes.of_str(data), expected)?
+}
+pub fn restore_project(v: heritage.Vault, id: str, n: u64) -> Project fails { Error, heritage.Error } {
+    let path = project_path(id)?
+    let data = heritage.read_version(v, path, n)?
+    let json = std.text.from_utf8_slice(data) ?? fail Error.InvalidJson
+    import_project(json)?
+}
+pub fn execute_backup(json: str) -> BackupReply fails { Error, heritage.Error } {
+    if json.len() > 8 * 1024 * 1024 { fail Error.InvalidJson }
+    let req = std.json.decode<BackupRequest>(json) ?? fail Error.InvalidJson
+    let path = project_path(req.project_id)?
+    let v = match req.checkpoint {
+        .Some(cp) => {
+            if cp.len() > MAX_BACKUP_CHECKPOINT { fail heritage.Error.Limit }
+            heritage.reopen(cp)?
+        },
+        .None => heritage.new_vault()
+    }
+    if req.action == "backup-project" {
+        if req.version.is_some() { fail Error.InvalidJson }
+        let record = backup_project(req.project ?? fail Error.InvalidSite, mut v, req.project_id,
+            req.expected ?? fail Error.StaleRevision)?
+        let checkpoint = heritage.checkpoint(v)
+        if checkpoint.len() > MAX_BACKUP_CHECKPOINT { fail heritage.Error.Limit }
+        return BackupReply { project: .None, checkpoint: .Some(move checkpoint), record: move record }
+    }
+    if req.action == "restore-project" {
+        if req.checkpoint.is_none() || req.project.is_some() || req.expected.is_some() { fail Error.InvalidJson }
+        let n = req.version ?? fail heritage.Error.Missing
+        let record = heritage.version(v, path, n) ?? fail heritage.Error.Missing
+        let p = restore_project(v, req.project_id, n)?
+        return BackupReply { project: .Some(move p), checkpoint: .None, record: move record }
+    }
+    fail Error.InvalidJson
+}
+
+@derive(std.Json)
+pub struct BackupInspection {
+    pub record: Option<heritage.Record>
+}
+pub fn inspect_project_backup(json: str) -> BackupInspection fails { Error, heritage.Error } {
+    if json.len() > 8 * 1024 * 1024 { fail Error.InvalidJson }
+    let req = std.json.decode<BackupRequest>(json) ?? fail Error.InvalidJson
+    if req.action != "inspect-project-backup" || req.project.is_some() || req.expected.is_some() || req.version.is_some() { fail Error.InvalidJson }
+    let path = project_path(req.project_id)?
+    let checkpoint = req.checkpoint ?? fail Error.InvalidJson
+    if checkpoint.len() > MAX_BACKUP_CHECKPOINT { fail heritage.Error.Limit }
+    let v = heritage.reopen(checkpoint)?
+    let record = heritage.latest(v, path)
+    if record is .Some(r) { restore_project(v, req.project_id, r.version)? }
+    BackupInspection { record: move record }
+}

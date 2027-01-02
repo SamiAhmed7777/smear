@@ -6,6 +6,7 @@ const beepGrant = {id:"beep-feed",version:"0.1.0",capability:"render-inline-publ
 const beepEnabled = () => (site?.plugins || []).some(g => g.id === beepGrant.id && g.version === beepGrant.version && g.capability === beepGrant.capability);
 let site = null, published = null, projectRevision = 0, durable = false, draft = null, expected = 0, dirty = false, busy = false;
 let projectDirty = false, settingsDirty = false, dragging = null;
+let heritageCheckpoint = null, heritageLatest = null, heritageCheckedId = null;
 const clone = x => JSON.parse(JSON.stringify(x));
 const hasPublicPage = slug => !!published?.pages?.some(p => p.slug === slug);
 const pageLabel = p => p.status === "published" ? "Published" : hasPublicPage(p.slug) ? "Draft · public copy retained" : "Draft";
@@ -56,6 +57,9 @@ function controls() {
   $("render").disabled = busy || !site;
   for (const el of document.querySelectorAll(".palette button")) el.disabled = busy || !draft || (el.dataset.kind === "beep-feed" && !beepEnabled());
   $("slug").readOnly = expected > 0;
+  $("makeBackup").disabled = busy || !site || (heritageCheckpoint !== null && heritageCheckedId !== $("heritageId").value);
+  $("inspectHeritage").disabled = busy || heritageCheckpoint === null;
+  $("restoreBackup").disabled = busy || heritageCheckpoint === null || !heritageLatest || heritageCheckedId !== $("heritageId").value;
 }
 function canDiscard(all = false) {
   return !(dirty || (all && (projectDirty || settingsDirty))) || window.confirm("Discard unsaved changes?");
@@ -234,6 +238,57 @@ $("render").onclick=()=>run(async()=>{
   const policy='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; base-uri \'none\'; form-action \'none\'">';
   $("preview").srcdoc=f.content.replace("<head>","<head>"+policy);
   say("Native preview generated. Unsaved edits are visible only here.");
+});
+async function heritage(req){
+  const response=await fetch("/api/heritage",{method:"POST",headers:{"Content-Type":"application/json","X-Smear-Token":token},body:JSON.stringify(req)});
+  if(!response.ok)throw new Error((await response.json()).error||"Heritage request failed");
+  return response.json();
+}
+function heritageId(){return $("heritageId").value;}
+function resetHeritageCheck(){
+  heritageLatest=null;heritageCheckedId=null;
+  $("heritageInfo").textContent=heritageCheckpoint===null?"No archive loaded. A backup creates version 1.":"Archive loaded. Check the selected project ID before saving or restoring.";
+  controls();
+}
+$("heritageId").oninput=resetHeritageCheck;
+$("chooseHeritage").onclick=()=>$("heritageFile").click();
+$("heritageFile").onchange=()=>run(async()=>{
+  const file=$("heritageFile").files[0];$("heritageFile").value="";
+  if(!file)return;
+  if(file.size>2*1024*1024)throw new Error("Heritage checkpoint exceeds this adapter's 2 MiB limit.");
+  const raw=await file.text();JSON.parse(raw);
+  heritageCheckpoint=raw;resetHeritageCheck();say("Archive loaded privately in this browser. Check project ID.");
+});
+$("inspectHeritage").onclick=()=>run(async()=>{
+  const id=heritageId();
+  const r=await heritage({action:"inspect-project-backup",project_id:id,checkpoint:heritageCheckpoint});
+  heritageLatest=r.record||null;heritageCheckedId=id;
+  $("heritageInfo").textContent=heritageLatest?"Latest version "+heritageLatest.version:"No existing record for this project ID.";
+  if(heritageLatest)$("heritageVersion").value=heritageLatest.version;
+  say("Heritage archive verified by the native backup adapter.");
+});
+$("makeBackup").onclick=()=>run(async()=>{
+  if(dirty||settingsDirty)throw new Error("Save draft and site settings first.");
+  const id=heritageId();
+  if(heritageCheckpoint!==null&&heritageCheckedId!==id)throw new Error("Check the archive and project ID first.");
+  if(heritageCheckpoint!==null&&!window.confirm("This downloads the entire selected vault, including other applications’ existing records, unencrypted. Continue?"))return;
+  const r=await heritage({action:"backup-project",project_id:id,checkpoint:heritageCheckpoint,expected:heritageLatest?.version??0,project_revision:projectRevision});
+  if(typeof r.checkpoint!=="string"||!r.record)throw new Error("Backup did not return a checkpoint.");
+  heritageCheckpoint=r.checkpoint;heritageLatest=r.record;heritageCheckedId=id;
+  $("heritageVersion").value=r.record.version;
+  $("heritageInfo").textContent="Latest version "+r.record.version;
+  download(new Blob([r.checkpoint],{type:"application/json"}),"smear-heritage.json");
+  say("Heritage backup downloaded unencrypted. Keep the entire archive private.");
+});
+$("restoreBackup").onclick=()=>run(async()=>{
+  if(!canReplace())return;
+  const id=heritageId(),version=Number($("heritageVersion").value);
+  if(!Number.isSafeInteger(version)||version<1||version>heritageLatest.version)throw new Error("Select a valid backup version.");
+  const r=await heritage({action:"restore-project",project_id:id,checkpoint:heritageCheckpoint,version});
+  if(!r.project)throw new Error("Backup restore did not return a project.");
+  const loaded=await core({action:"open",document:r.project});
+  setSite(loaded.site,false,true);select(loaded.site.pages[0]?.slug);
+  say("Restored to local Studio only. No website was deployed.");
 });
 $("mobile").onclick=()=>$("preview").classList.add("mobile");
 $("desktop").onclick=()=>$("preview").classList.remove("mobile");

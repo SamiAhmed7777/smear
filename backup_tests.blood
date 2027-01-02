@@ -1,0 +1,69 @@
+namespace smear
+
+priv fn sample_project() -> Project fails { Error } {
+    let site = import_project("{\"format\":\"smear-studio-1\",\"working\":{\"schema\":1,\"title\":\"Draft title\",\"description\":\"Work in progress\",\"theme\":\"midnight\",\"plugins\":[{\"id\":\"beep-feed\",\"version\":\"0.1.0\",\"capability\":\"render-inline-public-snapshot\"}],\"pages\":[{\"slug\":\"page\",\"title\":\"Draft page\",\"status\":\"draft\",\"revision\":2,\"blocks\":[{\"id\":\"b-draft\",\"kind\":\"paragraph\",\"text\":\"Unpublished edit\"}]}]},\"published\":{\"schema\":1,\"title\":\"Public title\",\"description\":\"Public copy\",\"theme\":\"paper\",\"pages\":[{\"slug\":\"page\",\"title\":\"Public page\",\"status\":\"published\",\"revision\":1,\"blocks\":[{\"id\":\"b-draft\",\"kind\":\"paragraph\",\"text\":\"Published original\"}]}]}}")?
+    site
+}
+test "Smear dispatcher backups both envelope versions through Heritage" {
+    let first = sample_project()?
+    let backup = BackupRequest {action:"backup-project",project_id:"demo",project:.Some(first.clone()),checkpoint:.None,expected:.Some(0),version:.None}
+    let a = std.json.decode<BackupReply>(dispatch(std.json.encode(backup))?)?
+    assert a.record.version == 1 && a.record.path == "smear/demo.json"
+    let second = first.clone()
+    second.working.pages[0].blocks[0].text = "New draft"
+    let append = BackupRequest {action:"backup-project",project_id:"demo",project:.Some(second.clone()),checkpoint:a.checkpoint.clone(),expected:.Some(1),version:.None}
+    let b = std.json.decode<BackupReply>(dispatch(std.json.encode(append))?)?
+    assert b.record.version == 2
+    let latest = std.json.decode<BackupInspection>(dispatch(std.json.encode(BackupRequest {action:"inspect-project-backup",project_id:"demo",project:.None,checkpoint:b.checkpoint.clone(),expected:.None,version:.None}))?)?
+    assert (latest.record ?? fail Error.InvalidSite).version == 2
+    let absent = std.json.decode<BackupInspection>(dispatch(std.json.encode(BackupRequest {action:"inspect-project-backup",project_id:"other",project:.None,checkpoint:b.checkpoint.clone(),expected:.None,version:.None}))?)?
+    assert absent.record.is_none()
+    let rejected_16: Option<str> = try dispatch(std.json.encode(BackupRequest {action:"backup-project",project_id:"demo",project:.Some(first.clone()),checkpoint:b.checkpoint.clone(),expected:.Some(1),version:.None}))
+    assert rejected_16.is_none()
+    let old = std.json.decode<BackupReply>(dispatch(std.json.encode(BackupRequest {action:"restore-project",project_id:"demo",project:.None,checkpoint:b.checkpoint.clone(),expected:.None,version:.Some(1)}))?)?
+    let current = std.json.decode<BackupReply>(dispatch(std.json.encode(BackupRequest {action:"restore-project",project_id:"demo",project:.None,checkpoint:b.checkpoint.clone(),expected:.None,version:.Some(2)}))?)?
+    assert std.json.encode(old.project ?? fail Error.InvalidSite) == std.json.encode(first)
+    assert std.json.encode(current.project ?? fail Error.InvalidSite) == std.json.encode(second)
+    assert a.record.digest == old.record.digest
+    assert b.record.digest == current.record.digest
+}
+test "Smear rejects draft publication and absent stable IDs" {
+    let valid = sample_project()?
+    let v = heritage.new_vault()
+    let draft = valid.clone()
+    draft.published.pages[0].status = "draft"
+    let rejected_29: Option<heritage.Record> = try backup_project(draft,mut v,"demo",0)
+    assert rejected_29.is_none()
+    let no_id = valid.clone()
+    no_id.working.pages[0].blocks[0].id = .None
+    let rejected_32: Option<heritage.Record> = try backup_project(no_id,mut v,"demo",0)
+    assert rejected_32.is_none()
+    assert heritage.current(v).len() == 0
+}
+test "Smear scopes paths and verifies restored typed contents" {
+    let p = sample_project()?
+    let v = heritage.new_vault()
+    let rejected_38: Option<heritage.Record> = try backup_project(p,mut v,"../demo",0)
+    assert rejected_38.is_none()
+    heritage.put(mut v,"smear/demo.json",b"not a project",0)?
+    let rejected_40: Option<Project> = try restore_project(v,"demo",1)
+    assert rejected_40.is_none()
+    let rejected_41: Option<Project> = try restore_project(v,"demo",2)
+    assert rejected_41.is_none()
+    let cp = heritage.checkpoint(v)
+    let rejected_43: Option<str> = try dispatch(std.json.encode(BackupRequest {action:"restore-project",project_id:"demo",project:.None,checkpoint:.Some("${cp}x"),expected:.None,version:.Some(1)}))
+    assert rejected_43.is_none()
+}
+
+test "shared Heritage vault preserves another application's records" {
+    let v = heritage.new_vault()
+    let prior = heritage.put(mut v, "slides/notebook.json", b"other application fixture", 0)?
+    let p = sample_project()?
+    let result = backup_project(p, mut v, "demo", 0)?
+    assert result.path == "smear/demo.json"
+    let reopened = heritage.reopen(heritage.checkpoint(v))?
+    let original = heritage.read_version(reopened, "slides/notebook.json", prior.version)?
+    assert (std.text.from_utf8_slice(original) ?? fail Error.InvalidJson) == "other application fixture"
+    assert (heritage.latest(reopened, "slides/notebook.json") ?? fail Error.InvalidSite).digest == prior.digest
+    assert heritage.current(reopened).len() == 2
+}

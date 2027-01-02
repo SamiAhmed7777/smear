@@ -1,0 +1,59 @@
+{
+  "format": "smear-studio-1",
+  "working": {
+    "schema": 1,
+    "title": "Beep example",
+    "description": "An offline plugin fixture.",
+    "plugins": [
+      {
+        "id": "beep-feed",
+        "version": "0.1.0",
+        "capability": "render-inline-public-snapshot"
+      }
+    ],
+    "pages": [
+      {
+        "slug": "feed",
+        "title": "Edited draft",
+        "status": "draft",
+        "revision": 2,
+        "blocks": [
+          {
+            "id": "b-beep",
+            "kind": "beep-feed",
+            "text": "{\n  \"schema\": 1,\n  \"title\": \"Public feed example\",\n  \"entries\": [\n    {\n      \"author\": \"Example Author\",\n      \"date\": \"2027-01-01\",\n      \"message\": \"This is a synthetic public message; not from a real Beep account.\"\n    }\n  ]\n}\n"
+          }
+        ]
+      }
+    ],
+    "theme": "midnight"
+  },
+  "published": {
+    "schema": 1,
+    "title": "Beep example",
+    "description": "An offline plugin fixture.",
+    "plugins": [
+      {
+        "id": "beep-feed",
+        "version": "0.1.0",
+        "capability": "render-inline-public-snapshot"
+      }
+    ],
+    "pages": [
+      {
+        "slug": "feed",
+        "title": "Public feed",
+        "status": "published",
+        "revision": 1,
+        "blocks": [
+          {
+            "id": "b-beep",
+            "kind": "beep-feed",
+            "text": "{\n  \"schema\": 1,\n  \"title\": \"Public feed example\",\n  \"entries\": [\n    {\n      \"author\": \"Example Author\",\n      \"date\": \"2027-01-01\",\n      \"message\": \"This is a synthetic public message; not from a real Beep account.\"\n    }\n  ]\n}\n"
+          }
+        ]
+      }
+    ],
+    "theme": "paper"
+  }
+}
