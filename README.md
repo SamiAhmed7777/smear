@@ -205,3 +205,37 @@ feed and message delivery, configure HTTPS on authorized existing hosting,
 and remove preview indexing restrictions only after owner acceptance.
 
 The personal-site example and referenced photos, logos, fonts and prose remain their respective owners' content; the software license does not grant rights to that material.
+
+
+## Heritage backups
+
+Smear integrates the actual native Blood Heritage versioned vault. The Studio
+sidebar lets you choose a backup project ID, open an existing Heritage
+checkpoint, check its latest version, download a new version, or restore
+a selected historical revision. New archives start at version one. Only
+the current authoritative, saved project snapshot is backed up: editable pages,
+stable block IDs, working themes and grants, plus the separate last-published
+snapshot. The backup does not contain the Studio database, login tokens,
+recovery secrets or auth records. Drafts are private; protect the downloaded
+archive like the project file. Restore first verifies and returns a portable
+project envelope; explicit local Open is the only operation that changes
+the authoritative Studio project. No remote website is uploaded or deployed.
+
+The native dispatcher also supports JSON-line actions `backup-project`,
+`inspect-project-backup`, and `restore-project` using an exact project ID,
+Heritage checkpoint string and optimistic expected/historical version.
+Logical record paths are limited to `smear/<project-id>.json`; it cannot
+inspect or restore arbitrary paths from other applications. Other records
+in an existing Heritage vault are preserved. The fixed adapter bounds the
+canonical project to 512 KiB and checkpoint to 2 MiB; oversized archives or
+projects fail instead of silently dropping data. Heritage supplies integrity
+verification, deduplication and historical versions, not authentication,
+encryption, remote backup or power-loss guarantees. The explicit pinned
+Heritage manifest correction declares Fs for its existing unused native
+checkpoint helpers; this dispatcher's entry only needs Stdio and never
+receives real files or host paths. The Studio remains local-only.
+
+`python3 tools/test_heritage.py ./smear` exercises independent native
+subprocess backup/history/restore, stale rejection, corruption, and draft
+boundaries. Studio HTTP tests additionally exercise explicit backup and restore
+without overwriting the current project during inspection.

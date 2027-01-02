@@ -41,13 +41,23 @@ pub fn execute(json: str) -> Reply fails { Error } {
     } else { fail .InvalidJson }
     Reply { site: .Some(move s), artifacts: move empty, revision: .Some(rev) }
 }
-pub fn main() -> () needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.io.TooLong, Error } {
+pub fn dispatch(json: str) -> str fails { Error, heritage.Error } {
+    let request = std.json.decode<Request>(json) ?? fail Error.InvalidJson
+    if request.action == "backup-project" || request.action == "restore-project" {
+        std.json.encode(execute_backup(json)?)
+    } else if request.action == "inspect-project-backup" {
+        std.json.encode(inspect_project_backup(json)?)
+    } else {
+        std.json.encode(execute(json)?)
+    }
+}
+pub fn main() -> () needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.io.TooLong, Error, heritage.Error } {
     let reader = std.io.StdinLineReader.new(std.io.Options.bounded(8 * 1024 * 1024))
     let json = (reader.next_line()?) ?? fail Error.InvalidJson
     if (reader.next_line()?).is_some() { fail Error.InvalidJson }
-    let reply = execute(json)?
+    let result = dispatch(json)?
     let writer = std.io.StdoutWriter.new()
-    writer.write_str(std.json.encode(reply))?
+    writer.write_str(result)?
     writer.write_str("\n")?
     writer.finish()?
 }
