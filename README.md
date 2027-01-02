@@ -84,10 +84,14 @@ edit. Native validation happens before commit. To keep projects separate, use
 On Unix the directory must be 0700 and the file 0600; on Windows keep it in a
 user-private ACL-protected directory. Existing unrelated/corrupt databases
 are refused, never reset. A portable project JSON remains available as a
-separate backup. Use `--ephemeral` only for disposable sessions.
+separate backup, bounded to 24 MiB (each native compiler request remains 8 MiB).
+If first-time initialization is interrupted and leaves an invalid file, preserve
+it and create a new private path rather than resetting the file. Process restart
+is tested; power-loss recovery and hostile local filesystem tampering are not.
+Use `--ephemeral` only for disposable sessions.
 The loopback-only origin/token guard is not a multi-user login system. Never
 expose it to untrusted local processes or the internet. Layout columns, arbitrary
-CSS, media uploads, multi-user hosting and durable atomic storage remain future work.
+CSS, media uploads and multi-user hosting remain future work.
 Never expose the local Studio directly to the internet.
 
 Native acceptance: `python3 tools/test_studio.py ./smear` checks the actual

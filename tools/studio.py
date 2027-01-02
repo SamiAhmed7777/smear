@@ -12,7 +12,7 @@ import sqlite3
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from plugin_registry import verify_catalog
-from project_store import ProjectStore
+from project_store import ProjectStore, MAX_SNAPSHOT_BYTES
 
 ROOT = pathlib.Path(__file__).resolve().parent
 LIMIT = 8 * 1024 * 1024
@@ -232,7 +232,8 @@ def serve(binary, port=0, project_db=None):
                 if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
                     raise ValueError("JSON required")
                 size = int(self.headers.get("Content-Length", "-1"))
-                if not 0 < size <= LIMIT:
+                limit = MAX_SNAPSHOT_BYTES if self.path == "/api/project" else LIMIT
+                if not 0 < size <= limit:
                     raise ValueError("Invalid request size")
                 request = json.loads(self.rfile.read(size))
                 if self.path == "/api/project":

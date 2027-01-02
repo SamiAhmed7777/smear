@@ -205,14 +205,14 @@ function download(blob, name) {
 $("saveProject").onclick=()=>run(async()=>{
   if(dirty||settingsDirty)throw new Error("Save the page draft and site settings first.");
   const snap=await core({action:"save_file"});
-  download(new Blob([JSON.stringify({format:"smear-studio-1",working:snap.site,published:snap.published},null,2)+"\n"],{type:"application/json"}),"smear-project.json");
+  download(new Blob([JSON.stringify({format:"smear-studio-1",working:snap.site,published:snap.published})+"\n"],{type:"application/json"}),"smear-project.json");
   projectDirty=false;say("Project file downloaded. It contains editable drafts; keep it private.");
 });
 $("openButton").onclick=()=>$("open").click();
 $("open").onchange=()=>run(async()=>{
   const file=$("open").files[0];$("open").value="";
   if(!file||!canReplace())return;
-  if(file.size>8*1024*1024)throw new Error("Project file is too large.");
+  if(file.size>24*1024*1024)throw new Error("Project file is too large.");
   const data=JSON.parse(await file.text());
   const r=await core({action:"open",document:data});setSite(r.site,false,true);select(r.site.pages[0]?.slug);say("Project opened and validated.");
 });
