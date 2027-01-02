@@ -1,11 +1,12 @@
-name: Smear native visual studio
+name: Smear native Studio and Beep registry
 on:
   push:
-    branches: [feat/visual-studio]
+    branches: [feat/beep-plugin-registry]
     paths:
       - '**.blood'
       - 'examples/**'
       - 'tools/**'
+      - 'plugins/**'
       - '.github/workflows/visual-studio.yml'
 permissions:
   contents: read
@@ -42,8 +43,13 @@ jobs:
         run: |
           blood build -o "$RUNNER_TEMP/smear"
           node --check tools/studio.js
+          python3 tools/plugin_registry.py verify
+          python3 tools/test_plugin_registry.py
+          python3 tools/test_studio_plugin_state.py
           node tools/test_studio_ui.mjs
           python3 tools/test_studio.py "$RUNNER_TEMP/smear"
           python3 tools/publish.py "$RUNNER_TEMP/smear" examples/site.json "$RUNNER_TEMP/basic"
           test -f "$RUNNER_TEMP/basic/index.html"
           test ! -e "$RUNNER_TEMP/basic/private-draft.html"
+          python3 tools/publish.py "$RUNNER_TEMP/smear" examples/beep-site.json "$RUNNER_TEMP/beep"
+          grep -q "not live" "$RUNNER_TEMP/beep/feed.html"

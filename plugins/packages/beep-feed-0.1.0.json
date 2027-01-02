@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "beep-feed",
+  "name": "Beep public feed",
+  "version": "0.1.0",
+  "license": "MIT",
+  "source": "https://github.com/SamiAhmed7777/smear",
+  "renderer": "builtin:beep-feed@1",
+  "block_kind": "beep-feed",
+  "capabilities": ["render-inline-public-snapshot"],
+  "description": "Render manually supplied public Beep-like snapshot data; no live fetch, accounts, or posting.",
+  "snapshot_schema": 1
+}

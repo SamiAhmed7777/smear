@@ -1,0 +1,67 @@
+namespace smear
+
+priv fn beep_grant() -> PluginGrant {
+    PluginGrant { id: "beep-feed", version: "0.1.0", capability: "render-inline-public-snapshot" }
+}
+
+priv fn beep_page(text: str, status: str) -> Page {
+    let blocks: Vec<Block> = Vec.with_capacity(1)
+    blocks.push(Block { id: .Some("b-beep"), kind: "beep-feed", text: text.clone() })
+    Page { slug: "feed", title: "Feed", status: status.clone(), revision: 1, blocks: move blocks }
+}
+
+test "Beep public feed requires explicit fixed grant and escapes public snapshot" {
+    let site = new_site("Example site", "")?
+    let text = "{\"schema\":1,\"title\":\"News & updates\",\"entries\":[{\"author\":\"Example <author>\",\"date\":\"Jan 1\",\"message\":\"<script>alert(1)</script> & public message\"}]}"
+    site.pages.push(beep_page(text, "published"))
+    assert (try compile_site(site)).is_err()
+    let grants: Vec<PluginGrant> = Vec.with_capacity(1)
+    grants.push(beep_grant())
+    site.plugins = .Some(move grants)
+    let artifacts = compile_site(site)?
+    assert artifacts.len() == 2
+    assert artifacts[1].path == "feed.html"
+    assert artifacts[1].content.contains("News &amp; updates")
+    assert artifacts[1].content.contains("Example &lt;author&gt;")
+    assert artifacts[1].content.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert !artifacts[1].content.contains("<script")
+    assert !artifacts[1].content.contains("<iframe")
+    assert artifacts[1].content.contains("Beep public feed snapshot; not live.")
+}
+
+test "Beep draft omitted and malformed snapshots rejected" {
+    let site = new_site("Example site", "")?
+    let grants: Vec<PluginGrant> = Vec.with_capacity(1)
+    grants.push(beep_grant())
+    site.plugins = .Some(move grants)
+    site.pages.push(beep_page("{\"schema\":1,\"title\":\"Private draft\",\"entries\":[]}", "draft"))
+    assert compile_site(site)?.len() == 1
+    assert !compile_site(site)?[0].content.contains("Private draft")
+    for bad in ["not JSON", "{\"schema\":2,\"title\":\"Feed\",\"entries\":[]}", "{\"schema\":1,\"title\":\"\",\"entries\":[]}", "{\"schema\":1,\"title\":\"Feed\",\"entries\":[{\"author\":\"\",\"date\":\"Today\",\"message\":\"Example\"}]}"] {
+        assert (try parse_beep_snapshot(bad)).is_err()
+    }
+    site.pages[0].blocks[0].text = "not JSON"
+    assert (try compile_site(site)).is_err()
+}
+
+test "Beep rejects unregistered or escalated grants even without plugin blocks" {
+    let site = new_site("Example site", "")?
+    let grants: Vec<PluginGrant> = Vec.with_capacity(1)
+    grants.push(PluginGrant { id: "beep-feed", version: "0.1.0", capability: "publish" })
+    site.plugins = .Some(move grants)
+    assert (try compile_site(site)).is_err()
+    let allowed: Vec<PluginGrant> = Vec.with_capacity(2)
+    allowed.push(beep_grant())
+    allowed.push(beep_grant())
+    site.plugins = .Some(move allowed)
+    assert (try compile_site(site)).is_err()
+    let wrong: Vec<PluginGrant> = Vec.with_capacity(1)
+    wrong.push(PluginGrant { id: "beep-feed", version: "9.0.0", capability: "render-inline-public-snapshot" })
+    site.plugins = .Some(move wrong)
+    assert (try compile_site(site)).is_err()
+}
+test "CLI dispatcher compiles an explicitly authorized synthetic Beep site" {
+    let r = execute("{\"action\":\"compile\",\"site\":{\"schema\":1,\"title\":\"Beep demo\",\"description\":\"\",\"plugins\":[{\"id\":\"beep-feed\",\"version\":\"0.1.0\",\"capability\":\"render-inline-public-snapshot\"}],\"pages\":[{\"slug\":\"feed\",\"title\":\"Feed\",\"status\":\"published\",\"revision\":1,\"blocks\":[{\"id\":\"b-beep\",\"kind\":\"beep-feed\",\"text\":\"{\\\"schema\\\":1,\\\"title\\\":\\\"Synthetic\\\",\\\"entries\\\":[{\\\"author\\\":\\\"Example\\\",\\\"date\\\":\\\"Today\\\",\\\"message\\\":\\\"Safe public message\\\"}]}\"}]}]}}")?
+    assert r.artifacts.len() == 2
+    assert r.artifacts[1].content.contains("Safe public message")
+}

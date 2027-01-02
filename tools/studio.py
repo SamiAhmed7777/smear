@@ -10,10 +10,12 @@ import secrets
 import subprocess
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from plugin_registry import verify_catalog
 
 ROOT = pathlib.Path(__file__).resolve().parent
 LIMIT = 8 * 1024 * 1024
 ACTIONS = {"new", "save", "publish", "unpublish", "compile"}
+BEEP_GRANT = {"id": "beep-feed", "version": "0.1.0", "capability": "render-inline-public-snapshot"}
 ARTIFACT = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,79}\.html|smear\.js)\Z")
 ASSETS = {"/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
           "/studio.css": ("studio.css", "text/css; charset=utf-8")}
@@ -107,6 +109,8 @@ class StudioProject:
         elif action == "settings":
             for key in ("title", "description", "theme"):
                 working[key] = req[key]
+            if "plugins" in req:
+                working["plugins"] = req["plugins"]
         elif action in ("save", "publish", "unpublish"):
             request = {"action": action, "site": working, "expected": req["expected"]}
             if action == "save":
@@ -123,6 +127,11 @@ class StudioProject:
                 # Keep published page order consistent with the working page list.
                 order = {p["slug"]: i for i, p in enumerate(working["pages"])}
                 public["pages"].sort(key=lambda p: order.get(p["slug"], 1000))
+                # Publication grants follow only explicitly published plugin blocks.
+                # A draft edit or disabling a plugin in the working copy does not
+                # alter the last-published snapshot.
+                has_beep = any(b["kind"] == "beep-feed" for p in public["pages"] for b in p["blocks"])
+                public["plugins"] = [copy.deepcopy(BEEP_GRANT)] if has_beep else []
         elif action == "publish_site":
             for key in ("title", "description", "theme"):
                 public[key] = working.get(key)
@@ -139,6 +148,7 @@ def serve(binary, port=0):
     binary = pathlib.Path(binary).resolve(strict=True)
     token = secrets.token_urlsafe(32)
     project = StudioProject(binary)
+    plugin_catalog, _ = verify_catalog()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -164,6 +174,8 @@ def serve(binary, port=0):
             if self.path == "/":
                 html = (ROOT / "studio.html").read_text(encoding="utf-8").replace("__STUDIO_TOKEN__", token)
                 return self.send_bytes(html.encode(), "text/html; charset=utf-8")
+            if self.path == "/api/plugins":
+                return self.send_bytes(json.dumps({"packages": plugin_catalog}).encode(), "application/json")
             if self.path in ASSETS:
                 name, mime = ASSETS[self.path]
                 return self.send_bytes((ROOT / name).read_bytes(), mime)

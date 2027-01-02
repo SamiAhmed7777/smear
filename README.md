@@ -88,6 +88,69 @@ theme, escaping, stale project rejection, published snapshot preservation,
 reopen, unpublish and origin/token rejection. Manual drag/drop and
 responsive UI testing are separate from this protocol check.
 
+
+## Plugin catalog and Beep (offline prototype)
+
+Smear ships a small **declarative** plugin registry at `plugins/catalog.json`.
+Each immutable version records its source, SPDX license, explicit capabilities,
+relative package path, and SHA-256 of the exact package bytes. The current
+archive contains only Smear's own MIT-licensed Beep feed descriptor; it is
+not a mirror of WordPress or other third-party catalogs. Do not add outside
+packages without verified redistribution rights and review of their
+capabilities. The hash checks package integrity, not authorship or the
+native Smear executable's identity.
+
+```sh
+python3 tools/plugin_registry.py list
+python3 tools/plugin_registry.py verify
+python3 tools/plugin_registry.py archive smear-plugins.zip
+python3 tools/test_plugin_registry.py
+```
+
+The archive command creates a fresh deterministic ZIP containing the
+verified descriptors, catalog and license; it refuses to overwrite an
+existing path. The registry does not download, unpack, install or execute
+third-party programs. Only explicitly supported built-in renderers work,
+and the compiled Blood code checks grants independently of the registry.
+
+**Beep public feed 0.1.0** has one capability:
+`render-inline-public-snapshot`. In Studio, enable the Beep checkbox in
+Site settings, save those settings, and add a Beep snapshot block. Edit its
+JSON using the example in `examples/beep-public-snapshot.json`. It accepts
+schema 1, a title and up to 20 entries with plain-text `author`, `date`,
+and `message` fields, bounded to 16 KiB per snapshot. The renderer escapes
+all displayed text, emits only static markup and labels it not live. It has
+no scripts, network fetching, login, filesystem access, or posting
+permissions. Only include content authorized for public display.
+
+For command-line/agent authoring, the site schema gains an optional
+`plugins` grant array:
+
+```json
+[{
+  "id": "beep-feed",
+  "version": "0.1.0",
+  "capability": "render-inline-public-snapshot"
+}]
+```
+
+Then create a `beep-feed` block whose `text` contains the snapshot JSON.
+Unknown versions, capabilities, duplicate grants and unapproved blocks are
+rejected. Older sites without grants still compile. Studio revision
+checks still apply, and publishing carries only the grant required by
+published Beep blocks. Removing or editing a Beep block in a draft leaves
+the prior published output intact. A malformed feed refuses the edit.
+
+```sh
+python3 tools/publish.py ./smear examples/beep-site.json output-beep
+```
+
+The sample uses a synthetic message, not an actual Beep account or feed.
+A real Beep export format, authorized public API adapter and network
+isolation policy still need independent verification before accepting live
+data. No real Beep site, WordPress migration or publishing path was changed.
+
+
 ## Personal website reference migration (preview)
 The owner-selected migration target is `blood.sami-ahmed.net`, separate from
 the current WordPress site at `sami-ahmed.net`. The homepage, theme, article

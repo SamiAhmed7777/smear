@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "packages": [
+    {
+      "id": "beep-feed",
+      "version": "0.1.0",
+      "source": "https://github.com/SamiAhmed7777/smear",
+      "license": "MIT",
+      "capabilities": [
+        "render-inline-public-snapshot"
+      ],
+      "archive_path": "packages/beep-feed-0.1.0.json",
+      "sha256": "7642d633053421ea5ada7a2a6bf2a275914031709504d9585ed378420ae6e897"
+    }
+  ]
+}
