@@ -271,13 +271,14 @@ $("makeBackup").onclick=()=>run(async()=>{
   if(dirty||settingsDirty)throw new Error("Save draft and site settings first.");
   const id=heritageId();
   if(heritageCheckpoint!==null&&heritageCheckedId!==id)throw new Error("Check the archive and project ID first.");
+  if(heritageCheckpoint!==null&&!window.confirm("This downloads the entire selected vault, including other applications’ existing records, unencrypted. Continue?"))return;
   const r=await heritage({action:"backup-project",project_id:id,checkpoint:heritageCheckpoint,expected:heritageLatest?.version??0,project_revision:projectRevision});
   if(typeof r.checkpoint!=="string"||!r.record)throw new Error("Backup did not return a checkpoint.");
   heritageCheckpoint=r.checkpoint;heritageLatest=r.record;heritageCheckedId=id;
   $("heritageVersion").value=r.record.version;
   $("heritageInfo").textContent="Latest version "+r.record.version;
   download(new Blob([r.checkpoint],{type:"application/json"}),"smear-heritage.json");
-  say("Private Heritage backup downloaded. Keep its archive protected.");
+  say("Heritage backup downloaded unencrypted. Keep the entire archive private.");
 });
 $("restoreBackup").onclick=()=>run(async()=>{
   if(!canReplace())return;

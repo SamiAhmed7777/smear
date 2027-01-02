@@ -215,15 +215,19 @@ checkpoint, check its latest version, download a new version, or restore
 a selected historical revision. New archives start at version one. Only
 the current authoritative, saved project snapshot is backed up: editable pages,
 stable block IDs, working themes and grants, plus the separate last-published
-snapshot. The backup does not contain the Studio database, login tokens,
-recovery secrets or auth records. Drafts are private; protect the downloaded
-archive like the project file. Restore first verifies and returns a portable
+snapshot. Smear does not add its Studio database, login tokens, recovery secrets or auth
+records. A backup downloads the entire selected vault, including all other
+application records or secrets already present, unencrypted. Use a separate
+private vault for site backups, never share it, and protect the archive like
+the project file. Drafts are private. Restore first verifies and returns a portable
 project envelope; explicit local Open is the only operation that changes
 the authoritative Studio project. No remote website is uploaded or deployed.
 
 The native dispatcher also supports JSON-line actions `backup-project`,
 `inspect-project-backup`, and `restore-project` using an exact project ID,
-Heritage checkpoint string and optimistic expected/historical version.
+Heritage checkpoint string and optimistic expected/historical version. Version
+checks apply only to the supplied local checkpoint, not independent copies
+of a vault or another browser.
 Logical record paths are limited to `smear/<project-id>.json`; it cannot
 inspect or restore arbitrary paths from other applications. Other records
 in an existing Heritage vault are preserved. The fixed adapter bounds the
