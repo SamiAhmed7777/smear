@@ -75,8 +75,16 @@ the source of truth. The Studio exposes local `/api/project` actions `snapshot`,
 Trusted local agents read the current snapshot and submit a mutation with its
 `project_revision` plus the page revision for edits. Stale updates return 409,
 and no draft edits replace the published snapshot before explicit publication.
-The process-local authoritative state is shared across browser tabs and local
-agents, not durable across server restarts; save/reopen the project file.
+Studio keeps authoritative working and last-published snapshots in a private
+SQLite database by default (`~/.smear/studio.sqlite3`). Page and project revisions
+survive process restarts; two local hosts on the same project database use
+transactional compare-and-swap, so a stale agent edit cannot overwrite a human
+edit. Native validation happens before commit. To keep projects separate, use
+`python3 tools/studio.py ./smear --project-db /private/site/studio.sqlite3`.
+On Unix the directory must be 0700 and the file 0600; on Windows keep it in a
+user-private ACL-protected directory. Existing unrelated/corrupt databases
+are refused, never reset. A portable project JSON remains available as a
+separate backup. Use `--ephemeral` only for disposable sessions.
 The loopback-only origin/token guard is not a multi-user login system. Never
 expose it to untrusted local processes or the internet. Layout columns, arbitrary
 CSS, media uploads, multi-user hosting and durable atomic storage remain future work.

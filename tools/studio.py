@@ -8,9 +8,11 @@ import pathlib
 import re
 import secrets
 import subprocess
+import sqlite3
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from plugin_registry import verify_catalog
+from project_store import ProjectStore
 
 ROOT = pathlib.Path(__file__).resolve().parent
 LIMIT = 8 * 1024 * 1024
@@ -67,7 +69,12 @@ class StudioProject:
         self.revision = 0
 
     def snapshot(self):
-        return {"site": self.site, "published": self.public, "project_revision": self.revision}
+        return {"site": self.site, "published": self.public, "project_revision": self.revision, "persistent": False}
+
+    def export_snapshot(self, req):
+        if req.get("action") != "compile" or type(req.get("project_revision")) is not int or req["project_revision"] != self.revision or self.public is None:
+            raise StaleProject("Reload project before exporting.")
+        return copy.deepcopy(self.public)
 
     def validate(self, site):
         invoke(self.binary, {"action": "compile", "site": site})
@@ -144,10 +151,44 @@ class StudioProject:
         return self.snapshot()
 
 
-def serve(binary, port=0):
+class DurableStudioProject:
+    """Load authoritative state for every operation; commit both snapshots atomically."""
+    def __init__(self, binary, filename):
+        self.binary = binary
+        self.store = ProjectStore(filename)
+        # Validate existing content on startup. A corrupt/incompatible store must
+        # not silently reset to an empty website.
+        with self.store.transaction(write=False) as db:
+            project = self._load(db)
+            if project.site is not None:
+                project.validate(project.site)
+                project.validate(project.public)
+
+    def _load(self, db):
+        p = StudioProject(self.binary)
+        p.site, p.public, p.revision = self.store.read(db)
+        return p
+
+    def apply(self, req):
+        write = req.get("action") not in {"snapshot", "save_file"}
+        with self.store.transaction(write=write) as db:
+            p = self._load(db)
+            expected = p.revision
+            reply = p.apply(req)
+            if p.revision != expected:
+                self.store.write(db, expected=expected, working=p.site, public=p.public, revision=p.revision)
+            reply["persistent"] = True
+            return reply
+
+    def export_snapshot(self, req):
+        with self.store.transaction(write=False) as db:
+            return self._load(db).export_snapshot(req)
+
+
+def serve(binary, port=0, project_db=None):
     binary = pathlib.Path(binary).resolve(strict=True)
     token = secrets.token_urlsafe(32)
-    project = StudioProject(binary)
+    project = DurableStudioProject(binary, project_db) if project_db else StudioProject(binary)
     plugin_catalog, _ = verify_catalog()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -197,9 +238,8 @@ def serve(binary, port=0):
                 if self.path == "/api/project":
                     reply = project.apply(request)
                 elif self.path == "/api/export":
-                    if request.get("action") != "compile" or request.get("project_revision") != project.revision or project.public is None:
-                        raise StaleProject("Reload project before exporting.")
-                    reply = invoke(binary, {"action": "compile", "site": project.public})
+                    public = project.export_snapshot(request)
+                    reply = invoke(binary, {"action": "compile", "site": public})
                     return self.send_bytes(archive(reply), "application/zip", download=True)
                 else:
                     if request.get("action") != "compile":
@@ -208,7 +248,7 @@ def serve(binary, port=0):
                 return self.send_bytes(json.dumps(reply, ensure_ascii=False).encode(), "application/json")
             except StaleProject as exc:
                 return self.error_json(str(exc), 409)
-            except (ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, OSError):
+            except (ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, OSError, sqlite3.Error):
                 return self.error_json("Invalid project, stale revision, or compiler failure. No changes saved.", 400)
     with HTTPServer(("127.0.0.1", port), Handler) as server:
         print(f"Smear Studio: http://127.0.0.1:{server.server_port}/", flush=True)
@@ -219,5 +259,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", help="Path to compiled Smear executable")
     parser.add_argument("--port", type=int, default=0)
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument("--project-db", type=pathlib.Path, default=None, help="Private SQLite project file (default: ~/.smear/studio.sqlite3)")
+    storage.add_argument("--ephemeral", action="store_true", help="Disposable in-memory project for testing")
     args = parser.parse_args()
-    serve(args.binary, args.port)
+    state = None if args.ephemeral else args.project_db or pathlib.Path.home() / ".smear" / "studio.sqlite3"
+    serve(args.binary, args.port, state)
